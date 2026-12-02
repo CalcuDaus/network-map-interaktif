@@ -38,6 +38,7 @@ export class PtDeviceWindow {
     this.activeDeviceId = null;
     this.activeTab = 'config'; // 'physical' | 'config' | 'cli' | 'desktop'
     this.desktopApp = 'ipconfig'; // 'ipconfig' | 'cmd' | 'ping'
+    this._phoneStateByDevice = new Map(); // deviceId -> { screen, url, lastWebRes, lastPingRes, dhcpStatus, toast }
     this.isOpen = false;
     this.backdropEl = null;
 
@@ -89,6 +90,25 @@ export class PtDeviceWindow {
     }
   }
 
+  _isSmartphone(dev) {
+    const t = String(dev?.type || '').toLowerCase();
+    return t === 'smartphone' || dev?.slotId === 'pt-smartphone';
+  }
+
+  _getPhoneState(deviceId) {
+    if (!this._phoneStateByDevice.has(deviceId)) {
+      this._phoneStateByDevice.set(deviceId, {
+        screen: 'home', // 'home' | 'settings' | 'browser' | 'ping' | 'about'
+        url: '',
+        lastWebRes: null,
+        lastPingRes: null,
+        dhcpStatus: '',
+        toast: ''
+      });
+    }
+    return this._phoneStateByDevice.get(deviceId);
+  }
+
   _isEndHost(dev) {
     const t = String(dev?.type || '').toLowerCase();
     const c = String(dev?.category || '').toLowerCase();
@@ -96,10 +116,12 @@ export class PtDeviceWindow {
   }
 
   /**
-   * Open the Packet Tracer Device Window for a specific device and tab.
+   * Open the Packet Tracer Device Window for a specific device and tab/screen.
+   * For Smartphone devices, always opens the Touchscreen LCD Smartphone Simulator
+   * (never Desktop/Config/CLI tabs).
    * Respects Build-mode isolation (`workspaceMode === 'build'` blocks opening).
    * @param {string} deviceId
-   * @param {'physical'|'config'|'cli'|'desktop'|null} [preferredTab=null]
+   * @param {'physical'|'config'|'cli'|'desktop'|'home'|'settings'|'browser'|'ping'|'about'|null} [preferredTab=null]
    */
   show(deviceId, preferredTab = null) {
     if (stateManager.getWorkspaceMode?.() === 'build') return false;
@@ -107,10 +129,32 @@ export class PtDeviceWindow {
     if (!dev || !this.backdropEl) return false;
 
     this.activeDeviceId = dev.id;
-    if (preferredTab && ['physical', 'config', 'cli', 'desktop'].includes(preferredTab)) {
+    if (this._isSmartphone(dev)) {
+      const pState = this._getPhoneState(dev.id);
+      const screenMap = {
+        home: 'home',
+        settings: 'settings',
+        browser: 'browser',
+        ping: 'ping',
+        about: 'about',
+        config: 'settings',
+        desktop: 'home',
+        physical: 'about',
+        cli: 'home'
+      };
+      if (preferredTab && screenMap[preferredTab]) {
+        pState.screen = screenMap[preferredTab];
+      } else if (!pState.screen) {
+        pState.screen = 'home';
+      }
+      pState.toast = '';
+      this.activeTab = 'phone';
+    } else if (preferredTab && ['physical', 'config', 'cli', 'desktop'].includes(preferredTab)) {
       this.activeTab = preferredTab;
     } else {
-      this.activeTab = this._isEndHost(dev) ? 'desktop' : 'cli';
+      this.activeTab = String(dev?.type || '').toLowerCase() === 'bts'
+        ? 'config'
+        : (this._isEndHost(dev) ? 'desktop' : 'cli');
     }
 
     this.isOpen = true;
@@ -143,6 +187,13 @@ export class PtDeviceWindow {
     const dev = this.deviceManager?.getDeviceById?.(this.activeDeviceId);
     if (!card || !dev) {
       this.hide();
+      return;
+    }
+
+    const isPhone = this._isSmartphone(dev);
+    card.classList?.toggle?.('pt-phone-window', isPhone);
+    if (isPhone) {
+      this._renderSmartphoneWindow(card, dev);
       return;
     }
 
@@ -295,7 +346,41 @@ export class PtDeviceWindow {
       `;
     }).join('');
 
+    const isBts = String(dev.type || '').toLowerCase() === 'bts';
+    let btsCardHtml = '';
+    if (isBts) {
+      const allDevs = this.deviceManager?.getAllDevices?.() || [];
+      const btsCables = this.cableManager?.getConnectionsByDeviceId?.(dev.id) || [];
+      const connectedPhones = btsCables.filter((c) => {
+        const pid = c.source === dev.id ? c.destination : c.source;
+        const peer = this.deviceManager?.getDeviceById?.(pid);
+        return String(peer?.type || '').toLowerCase() === 'smartphone';
+      });
+      const backhaulLinked = btsCables.some((c) => {
+        const bp = c.source === dev.id ? c.details?.portSource : c.details?.portDestination;
+        return /backhaul/i.test(bp || '');
+      });
+      const totalPhones = allDevs.filter((d) => String(d?.type || '').toLowerCase() === 'smartphone').length;
+      btsCardHtml = `
+        <div class="pt-dw-card" style="border-color:rgba(16,185,129,0.45);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div>
+              <div style="font-size:12.5px;font-weight:700;">Kontrol Tower BTS 4G LTE / 5G NR</div>
+              <div style="font-size:11px;color:var(--text-muted);">
+                Backhaul Router/ISP: <strong style="color:${backhaulLinked ? '#16a34a' : '#d97706'};">${backhaulLinked ? 'Tersambung' : 'Belum tersambung (sambungkan backhaul-eth0 / SFP+ ke Router)'}</strong>
+                &bull; Smartphone Terhubung: <strong>${connectedPhones.length} / ${totalPhones}</strong>
+              </div>
+            </div>
+            <button type="button" id="pt-bts-autoconnect-phones" class="btn btn-primary btn-sm">
+              ${uiIcon('radio', 13)} <span>Hubungkan Smartphone (5G/4G)</span>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
     hostEl.innerHTML = `
+      ${btsCardHtml}
       <div class="pt-dw-card">
         <div style="font-size:12.5px;font-weight:700;">Identitas &amp; Global Routing</div>
         <div class="pt-dw-grid">
@@ -319,6 +404,33 @@ export class PtDeviceWindow {
 
       ${ifRows || `<div class="pt-dw-card"><span style="font-size:11px;color:var(--text-muted);">Port default: ${escapeHtml(curPort)}</span></div>`}
     `;
+
+    hostEl.querySelector('#pt-bts-autoconnect-phones')?.addEventListener('click', () => {
+      const allDevs = this.deviceManager?.getAllDevices?.() || [];
+      const phones = allDevs.filter((d) => String(d?.type || '').toLowerCase() === 'smartphone');
+      const allCables = this.cableManager?.getAllConnections?.() || [];
+      const btsPorts = (this.simulator?.getDevicePortList?.(dev) || []).filter((p) => String(p?.type || '').toLowerCase() === 'cellular' || /^cell/i.test(p?.name || ''));
+      const usedBtsPorts = new Set(allCables.filter((c) => c.source === dev.id || c.destination === dev.id).map((c) => (c.source === dev.id ? c.details?.portSource : c.details?.portDestination)));
+
+      phones.forEach((hp) => {
+        const already = allCables.some((c) => (c.source === dev.id && c.destination === hp.id) || (c.source === hp.id && c.destination === dev.id));
+        if (already) return;
+        const freeBtsPort = btsPorts.find((p) => !usedBtsPorts.has(p.name));
+        if (!freeBtsPort) return;
+        usedBtsPorts.add(freeBtsPort.name);
+        const is4g = hp.network?.cellularMode === '4g';
+        this.cableManager?.addConnection?.({
+          name: `${hp.name} (cell0) <-> ${dev.name} (${freeBtsPort.name})`,
+          source: hp.id,
+          destination: dev.id,
+          type: 'cellular',
+          cableCategory: is4g ? 'cellular-4g' : 'cellular-5g',
+          status: 'active',
+          details: { portSource: 'cell0', portDestination: freeBtsPort.name }
+        });
+      });
+      this.render();
+    });
 
     hostEl.querySelector('#pt-cfg-save-btn')?.addEventListener('click', () => {
       const nextName = hostEl.querySelector('#pt-cfg-name')?.value?.trim() || dev.name;
@@ -676,6 +788,10 @@ export class PtDeviceWindow {
           ${uiIcon('sliders', 18)}
           <span>IP Configuration</span>
         </button>
+        <button type="button" class="pt-desktop-app-btn ${this.desktopApp === 'browser' ? 'active' : ''}" data-pt-desktop-app="browser">
+          ${uiIcon('globe', 18)}
+          <span>Web Browser</span>
+        </button>
         <button type="button" class="pt-desktop-app-btn ${this.desktopApp === 'cmd' ? 'active' : ''}" data-pt-desktop-app="cmd">
           ${uiIcon('terminal', 18)}
           <span>Command Prompt</span>
@@ -698,6 +814,47 @@ export class PtDeviceWindow {
     const appHost = hostEl.querySelector('#pt-desktop-app-host');
     if (this.desktopApp === 'cmd') {
       this.renderTerminalMount(appHost, dev, { forceFlavor: 'host-cmd' });
+      return;
+    }
+
+    if (this.desktopApp === 'browser') {
+      const pState = this._getPhoneState(dev.id);
+      const webRes = pState.lastWebRes;
+      const curUrl = pState.url || 'smkn1beringin.sch.id';
+      appHost.innerHTML = `
+        <div class="pt-dw-card">
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span style="color:var(--accent-blue);">${uiIcon('globe', 14)}</span>
+            <input type="text" id="pt-desk-web-url" value="${escapeHtml(curUrl)}" placeholder="https://smkn1beringin.sch.id atau google.com" style="flex:1;padding:6px 9px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);font-size:12px;font-family:var(--font-mono);">
+            <button type="button" id="pt-desk-web-go" class="btn btn-primary btn-sm">Buka</button>
+          </div>
+          <div id="pt-desk-web-out" style="padding:10px;border-radius:8px;border:1px solid var(--border-color);background:var(--bg-secondary);font-size:11.5px;line-height:1.45;">
+            ${webRes
+              ? (webRes.success
+                ? `<div style="color:#16a34a;font-weight:700;margin-bottom:4px;">200 OK &bull; ${escapeHtml(webRes.pageTitle || webRes.host)}</div>
+                   <div><strong>Resolved IP:</strong> ${escapeHtml(webRes.resolvedIp)} &bull; <strong>DNS:</strong> ${escapeHtml(webRes.dnsServer || '-')} &bull; <strong>Latensi:</strong> ${escapeHtml(String(webRes.latencyMs ?? '-'))} ms &bull; <strong>Media:</strong> ${escapeHtml(webRes.transportLabel || 'RJ45 LAN')}</div>
+                   <div style="color:var(--text-muted);margin-top:3px;">${escapeHtml(webRes.pageSubtitle || '')}</div>`
+                : `<div style="color:#dc2626;font-weight:700;margin-bottom:4px;">${escapeHtml(webRes.code || 'ERR')} &bull; ${escapeHtml(webRes.title || 'Gagal Membuka Situs')}</div>
+                   <div>${escapeHtml(webRes.reason || '')}</div>`)
+              : '<span style="color:var(--text-muted);">Ketik alamat domain (mis. smkn1beringin.sch.id, google.com) atau IP server lalu klik <strong>Buka</strong>.</span>'}
+          </div>
+        </div>
+      `;
+      const goDesktopWeb = () => {
+        const val = appHost.querySelector('#pt-desk-web-url')?.value?.trim() || '';
+        pState.url = val;
+        const res = this.simulator?.simulateWebRequest?.(dev.id, val);
+        pState.lastWebRes = res || null;
+        if (res?.pingResult) {
+          this.getJobsheetEngine?.()?.recordPingResult?.(res.pingResult);
+          eventBus.emit('topology:pdu-dispatched', { sourceId: dev.id, result: res.pingResult });
+        }
+        this.render();
+      };
+      appHost.querySelector('#pt-desk-web-go')?.addEventListener('click', goDesktopWeb);
+      appHost.querySelector('#pt-desk-web-url')?.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); goDesktopWeb(); }
+      });
       return;
     }
 
@@ -749,12 +906,26 @@ export class PtDeviceWindow {
 
     // Default: IP Configuration (DHCP vs Static)
     const isDhcp = dev.network?.connectionMode === 'dhcp';
-    const primaryPort = (this.simulator?.getDevicePortList?.(dev) || [])[0]?.name || 'eth0';
+    const devPorts = this.simulator?.getDevicePortList?.(dev) || [];
+    const primaryPort = devPorts[0]?.name || 'eth0';
+    const primaryPortType = String(devPorts[0]?.type || 'rj45').toUpperCase();
+    const primaryPortSpeed = devPorts[0]?.speed || '1G';
+    const devCables = this.cableManager?.getConnectionsByDeviceId?.(dev.id) || [];
+    const linkedEth = devCables.find((c) => c && c.status !== 'damaged' && c.status !== 'inactive' && (
+      (c.source === dev.id && c.details?.portSource === primaryPort) ||
+      (c.destination === dev.id && c.details?.portDestination === primaryPort)
+    )) || null;
     appHost.innerHTML = `
       <div class="pt-dw-card">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-          <strong style="font-size:12.5px;">IP Configuration (${escapeHtml(primaryPort)})</strong>
+          <strong style="font-size:12.5px;display:inline-flex;align-items:center;gap:6px;">
+            ${uiIcon('ethernet-port', 14)}
+            <span>IP Configuration (${escapeHtml(primaryPort)} &bull; ${escapeHtml(primaryPortType)} ${escapeHtml(primaryPortSpeed)})</span>
+          </strong>
           <div style="display:flex;align-items:center;gap:12px;font-size:12px;font-weight:600;">
+            <span style="font-size:10.5px;padding:2px 7px;border-radius:99px;background:${linkedEth ? 'rgba(34,197,94,0.16)' : 'rgba(148,163,184,0.2)'};color:${linkedEth ? '#15803d' : 'var(--text-muted)'};">
+              ${linkedEth ? 'Link UP (Tersambung)' : 'Kabel Belum Tercolok'}
+            </span>
             <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
               <input type="radio" name="pt-desk-ipmode" value="dhcp" ${isDhcp ? 'checked' : ''} style="accent-color:var(--accent-blue);"> DHCP
             </label>
@@ -826,6 +997,816 @@ export class PtDeviceWindow {
         dhcpClient: false
       });
       this.render();
+    });
+  }
+
+  /**
+   * Render realistic Touchscreen Smartphone Hardware Frame + LCD Simulator.
+   * Replaces Desktop/Config/CLI tabs for Smartphone devices with native phone UX:
+   * - Hardware & on-screen Power ON/OFF toggle (controls device.status online/offline)
+   * - Wi-Fi & IP Settings (DHCP/Static, IPv4, Subnet, Gateway, DNS, VLAN)
+   * - Mobile Web Browser (real DNS & HTTP reachability test against topology devices)
+   * - Quick Mobile Ping & Device Info
+   */
+  _renderSmartphoneWindow(card, dev) {
+    const pState = this._getPhoneState(dev.id);
+    const isPowerOn = dev.status !== 'offline';
+    const devPorts = this.simulator?.getDevicePortList?.(dev) || [];
+    const wifiPort = devPorts.find((p) => String(p?.type || '').toLowerCase() === 'wireless' || /^wlan/i.test(p?.name || ''))?.name || 'wlan0';
+    const cellPort = devPorts.find((p) => String(p?.type || '').toLowerCase() === 'cellular' || /^cell/i.test(p?.name || ''))?.name || 'cell0';
+    const wifiIfCfg = this.simulator?.getEffectiveInterfaceConfig?.(dev, wifiPort) || {};
+    const cellIfCfg = this.simulator?.getEffectiveInterfaceConfig?.(dev, cellPort) || {};
+    const wifiEnabled = wifiIfCfg.status !== 'down';
+    const cellularEnabled = cellIfCfg.status !== 'down' && dev.network?.cellularEnabled !== false;
+    const cellularMode = dev.network?.cellularMode === '4g' ? '4g' : '5g';
+
+    const cables = this.cableManager?.getConnectionsByDeviceId?.(dev.id) || [];
+    const activeCables = cables.filter((c) => c && c.status !== 'damaged' && c.status !== 'inactive');
+    const getPeer = (c) => {
+      if (!c) return null;
+      const pid = c.source === dev.id ? c.destination : c.source;
+      return pid ? this.deviceManager?.getDeviceById?.(pid) : null;
+    };
+    const wifiLink = activeCables.find((c) => {
+      const bp = c.source === dev.id ? c.details?.portSource : c.details?.portDestination;
+      return c.cableCategory === 'wireless-link' || c.type === 'wireless' || bp === wifiPort;
+    }) || null;
+    const cellLink = activeCables.find((c) => {
+      const bp = c.source === dev.id ? c.details?.portSource : c.details?.portDestination;
+      return c.cableCategory === 'cellular-5g' || c.cableCategory === 'cellular-4g' || c.type === 'cellular' || bp === cellPort;
+    }) || null;
+
+    const wifiPeer = getPeer(wifiLink);
+    const cellPeer = getPeer(cellLink);
+    const isWifiConnected = isPowerOn && wifiEnabled && Boolean(wifiLink) && (!wifiPeer || wifiPeer.status !== 'offline');
+    const isCellConnected = isPowerOn && cellularEnabled && Boolean(cellLink) && (!cellPeer || cellPeer.status !== 'offline');
+    const isAnyConnected = isWifiConnected || isCellConnected;
+    const activeCellBadge = cellLink?.cableCategory === 'cellular-4g' || cellularMode === '4g' ? '4G' : '5G';
+    const primaryPort = isCellConnected && !isWifiConnected ? cellPort : wifiPort;
+    const ifCfg = isCellConnected && !isWifiConnected ? cellIfCfg : wifiIfCfg;
+
+    const now = new Date();
+    const clockStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const curIp = dev.network?.ip || ifCfg.ip || '';
+    const curScreen = pState.screen || 'home';
+
+    card.innerHTML = `
+      <div class="pt-phone-stage">
+        <button type="button" id="pt-dw-close-btn" class="pt-phone-close-fab" title="Tutup Layar Smartphone (Esc)">
+          ${uiIcon('x', 15)}
+        </button>
+
+        <div class="pt-phone-chassis ${isPowerOn ? 'is-on' : 'is-off'}">
+          <div class="pt-phone-vol-up" aria-hidden="true"></div>
+          <div class="pt-phone-vol-down" aria-hidden="true"></div>
+
+          <button type="button" id="pt-phone-hw-power" class="pt-phone-hw-power ${isPowerOn ? 'is-on' : 'is-off'}"
+            title="${isPowerOn ? 'Tombol Power Fisik — Tekan untuk Mematikan HP' : 'Tombol Power Fisik — Tekan untuk Menyalakan HP'}">
+            <span class="pt-phone-hw-power-bar"></span>
+            <span class="pt-phone-hw-power-tag">
+              <span class="pt-phone-hw-led"></span>
+              <span>${isPowerOn ? 'POWER ON' : 'POWER OFF'}</span>
+            </span>
+          </button>
+
+          <div class="pt-phone-bezel">
+            <div class="pt-phone-notch" aria-hidden="true">
+              <span class="pt-phone-speaker"></span>
+              <span class="pt-phone-camera"></span>
+            </div>
+
+            <div id="pt-phone-lcd" class="pt-phone-lcd ${isPowerOn ? 'is-power-on' : 'is-power-off'}">
+              ${isPowerOn ? `
+                <div class="pt-phone-statusbar">
+                  <span class="pt-phone-clock">${clockStr}</span>
+                  <div class="pt-phone-status-right">
+                    ${isCellConnected ? `
+                      <span class="pt-phone-signal-pill is-linked" title="Seluler ${activeCellBadge} Terhubung (${escapeHtml(cellPeer?.name || 'Tower BTS')})">
+                        ${uiIcon('radio', 11)}
+                        <span>${activeCellBadge}</span>
+                      </span>
+                    ` : ''}
+                    <span class="pt-phone-signal-pill ${isWifiConnected ? 'is-linked' : (isCellConnected ? 'is-muted' : 'is-unlinked')}" title="${isWifiConnected ? `Wi-Fi Terhubung (${escapeHtml(wifiPeer?.name || 'AP')})` : (isCellConnected ? `Aktif via ${activeCellBadge} BTS` : 'Tidak Ada Sinyal Wi-Fi / 4G-5G')}">
+                      ${uiIcon(isWifiConnected ? 'wifi' : 'wifi-off', 11)}
+                      <span>${isWifiConnected ? 'Wi-Fi' : (isCellConnected ? 'No Wi-Fi' : 'No Signal')}</span>
+                    </span>
+                    <span class="pt-phone-battery">${uiIcon('battery', 12)} 94%</span>
+                    <button type="button" id="pt-phone-status-power" class="pt-phone-mini-power" title="Matikan Daya Smartphone (Power OFF)">
+                      ${uiIcon('power', 11)}
+                    </button>
+                  </div>
+                </div>
+                <div id="pt-phone-screen-body" class="pt-phone-screen-body"></div>
+                ${pState.toast ? `<div id="pt-phone-toast" class="pt-phone-toast">${escapeHtml(pState.toast)}</div>` : ''}
+                <div class="pt-phone-navbar" role="navigation" aria-label="Navigasi Smartphone">
+                  <button type="button" id="pt-phone-nav-back" class="pt-phone-nav-btn" title="Kembali ke Layar Utama" ${curScreen === 'home' ? 'disabled' : ''}>
+                    ${uiIcon('chevron-left', 15)}
+                  </button>
+                  <button type="button" id="pt-phone-nav-home" class="pt-phone-nav-btn ${curScreen === 'home' ? 'active' : ''}" title="Beranda (Home)">
+                    ${uiIcon('home', 14)}
+                  </button>
+                  <button type="button" id="pt-phone-nav-close" class="pt-phone-nav-btn" title="Tutup Smartphone">
+                    ${uiIcon('x', 14)}
+                  </button>
+                </div>
+              ` : `
+                <div class="pt-phone-off-screen">
+                  <div class="pt-phone-off-badge">${escapeHtml(dev.name || 'Smartphone Wi-Fi / 5G')}</div>
+                  <button type="button" id="pt-phone-screen-power-on" class="pt-phone-off-power-btn" title="Nyalakan Daya Smartphone (Power ON)">
+                    ${uiIcon('power', 28)}
+                  </button>
+                  <div class="pt-phone-off-title">Daya HP Mati</div>
+                  <div class="pt-phone-off-sub">Power OFF &bull; Wi-Fi &amp; Sinyal 4G/5G nonaktif.<br>Tekan tombol <strong>Power</strong> di sisi kanan atau sentuh tombol di atas untuk menyalakan HP.</div>
+                </div>
+              `}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const togglePower = () => {
+      const nextStatus = isPowerOn ? 'offline' : 'online';
+      pState.toast = nextStatus === 'online' ? 'Smartphone menyala (Power ON)' : '';
+      this.deviceManager?.updateDevice?.(dev.id, { status: nextStatus });
+      this.render();
+    };
+
+    card.querySelector('#pt-dw-close-btn')?.addEventListener('click', () => this.hide());
+    card.querySelector('#pt-phone-hw-power')?.addEventListener('click', togglePower);
+    card.querySelector('#pt-phone-status-power')?.addEventListener('click', togglePower);
+    card.querySelector('#pt-phone-screen-power-on')?.addEventListener('click', togglePower);
+
+    if (!isPowerOn) return;
+
+    card.querySelector('#pt-phone-nav-back')?.addEventListener('click', () => {
+      pState.screen = 'home';
+      pState.toast = '';
+      this.render();
+    });
+    card.querySelector('#pt-phone-nav-home')?.addEventListener('click', () => {
+      pState.screen = 'home';
+      pState.toast = '';
+      this.render();
+    });
+    card.querySelector('#pt-phone-nav-close')?.addEventListener('click', () => this.hide());
+
+    const screenBody = card.querySelector('#pt-phone-screen-body');
+    if (!screenBody) return;
+    const ctx = {
+      pState, primaryPort, wifiPort, cellPort, ifCfg, wifiIfCfg, cellIfCfg,
+      wifiEnabled, cellularEnabled, cellularMode, activeCellBadge,
+      wifiLink, cellLink, wifiPeer, cellPeer, peerDev: wifiPeer || cellPeer,
+      isWifiConnected, isCellConnected, isAnyConnected, curIp, togglePower
+    };
+
+    if (curScreen === 'settings') {
+      this._renderPhoneSettingsScreen(screenBody, dev, ctx);
+    } else if (curScreen === 'browser') {
+      this._renderPhoneBrowserScreen(screenBody, dev, ctx);
+    } else if (curScreen === 'ping') {
+      this._renderPhonePingScreen(screenBody, dev, ctx);
+    } else if (curScreen === 'about') {
+      this._renderPhoneAboutScreen(screenBody, dev, ctx);
+    } else {
+      this._renderPhoneHomeScreen(screenBody, dev, ctx);
+    }
+  }
+
+  _renderPhoneHomeScreen(hostEl, dev, ctx) {
+    const { pState, wifiPeer, cellPeer, isWifiConnected, isCellConnected, isAnyConnected, activeCellBadge, curIp, togglePower } = ctx;
+    const gw = dev.network?.gateway || '-';
+    const dns = dev.network?.dns || '-';
+    const modeLabel = dev.network?.connectionMode === 'dhcp' ? 'DHCP' : 'Statis';
+    const connParts = [];
+    if (isWifiConnected) connParts.push(`Wi-Fi (${wifiPeer?.name || 'AP'})`);
+    if (isCellConnected) connParts.push(`${activeCellBadge} BTS (${cellPeer?.name || 'Tower BTS'})`);
+    const connSummary = connParts.length > 0 ? connParts.join(' • ') : 'Belum terhubung Wi-Fi / Tower BTS';
+
+    hostEl.innerHTML = `
+      <div class="pt-phone-home">
+        <div class="pt-phone-hero-card">
+          <div class="pt-phone-hero-top">
+            <div>
+              <div class="pt-phone-hero-name">${escapeHtml(dev.name || 'Smartphone Wi-Fi / 5G')}</div>
+              <div class="pt-phone-hero-sub">${escapeHtml(connSummary)}</div>
+            </div>
+            <span class="pt-phone-live-dot ${isAnyConnected ? 'is-on' : 'is-off'}"></span>
+          </div>
+          <div class="pt-phone-net-pills">
+            <div class="pt-phone-net-row"><span>IP Address</span><strong>${escapeHtml(curIp || 'Belum diatur')}</strong></div>
+            <div class="pt-phone-net-row"><span>Gateway / DNS</span><strong>${escapeHtml(gw)} / ${escapeHtml(dns)}</strong></div>
+            <div class="pt-phone-net-row"><span>Mode / Seluler</span><strong>${modeLabel} &bull; ${activeCellBadge} Ready</strong></div>
+          </div>
+        </div>
+
+        <div class="pt-phone-app-section-label">Aplikasi Smartphone</div>
+        <div class="pt-phone-app-grid">
+          <button type="button" class="pt-phone-app-tile" data-phone-app="settings">
+            <span class="pt-phone-app-icon is-settings">${uiIcon('wifi', 20)}</span>
+            <span class="pt-phone-app-label">Wi-Fi &amp; 4G/5G</span>
+          </button>
+          <button type="button" class="pt-phone-app-tile" data-phone-app="browser">
+            <span class="pt-phone-app-icon is-browser">${uiIcon('globe', 20)}</span>
+            <span class="pt-phone-app-label">Browser</span>
+          </button>
+          <button type="button" class="pt-phone-app-tile" data-phone-app="ping">
+            <span class="pt-phone-app-icon is-ping">${uiIcon('activity', 20)}</span>
+            <span class="pt-phone-app-label">Cek Ping</span>
+          </button>
+          <button type="button" class="pt-phone-app-tile" data-phone-app="about">
+            <span class="pt-phone-app-icon is-about">${uiIcon('smartphone', 20)}</span>
+            <span class="pt-phone-app-label">Info HP</span>
+          </button>
+        </div>
+
+        <div class="pt-phone-home-footer">
+          <button type="button" id="pt-phone-home-power-off" class="pt-phone-power-pill">
+            ${uiIcon('power', 13)} <span>Matikan Daya HP (Power OFF)</span>
+          </button>
+        </div>
+      </div>
+    `;
+
+    hostEl.querySelectorAll('[data-phone-app]')?.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        pState.screen = btn.getAttribute('data-phone-app') || 'home';
+        pState.toast = '';
+        this.render();
+      });
+    });
+    hostEl.querySelector('#pt-phone-home-power-off')?.addEventListener('click', togglePower);
+  }
+
+  _renderPhoneSettingsScreen(hostEl, dev, ctx) {
+    const {
+      pState, primaryPort, wifiPort, cellPort, ifCfg,
+      wifiEnabled, cellularEnabled, cellularMode, activeCellBadge,
+      wifiPeer, cellPeer, cellLink, isWifiConnected, isCellConnected
+    } = ctx;
+    const isDhcp = dev.network?.connectionMode === 'dhcp';
+    const curIp = dev.network?.ip || ifCfg.ip || '';
+    const curMask = dev.network?.subnet || ifCfg.subnet || '255.255.255.0';
+    const curGw = dev.network?.gateway || '';
+    const curDns = dev.network?.dns || '';
+    const curVlan = Number(ifCfg.vlan || dev.network?.vlan || 1);
+    const curApn = dev.network?.apn || 'internet.smkn1.id';
+    const allDevices = this.deviceManager?.getAllDevices?.() || [];
+    const availableBtsList = allDevices.filter((d) => d && d.id !== dev.id && String(d.type || '').toLowerCase() === 'bts');
+    const availableWifiList = allDevices.filter((d) => {
+      if (!d || d.id === dev.id) return false;
+      const t = String(d.type || '').toLowerCase();
+      if (t === 'smartphone' || t === 'bts') return false;
+      const ports = this.simulator?.getDevicePortList?.(d) || d.ports || [];
+      return ports.some((p) => String(p?.type || '').toLowerCase() === 'wireless' || /^wlan/i.test(p?.name || ''));
+    });
+
+    const wifiPickerHtml = availableWifiList.length > 0
+      ? `<div class="pt-phone-net-scan-list">${availableWifiList.map((ap) => {
+        const linked = ctx.wifiPeer?.id === ap.id && Boolean(ctx.wifiLink);
+        return `
+          <div class="pt-phone-scan-row">
+            <span class="pt-phone-scan-name">${uiIcon('wifi', 11)} ${escapeHtml(ap.name)}</span>
+            ${linked
+              ? `<button type="button" class="pt-phone-mini-btn is-danger" data-phone-disconnect-link="${escapeHtml(ctx.wifiLink.id)}">Putuskan</button>`
+              : `<button type="button" class="pt-phone-mini-btn is-connect" data-phone-connect-wifi="${escapeHtml(ap.id)}">Hubungkan</button>`}
+          </div>`;
+      }).join('')}</div>`
+      : `<div style="font-size:9.5px;color:#64748b;">Tambahkan Access Point / Router Wi-Fi di topologi untuk koneksi Wi-Fi.</div>`;
+
+    const btsPickerHtml = availableBtsList.length > 0
+      ? `<div class="pt-phone-net-scan-list">${availableBtsList.map((bts) => {
+        const linked = ctx.cellPeer?.id === bts.id && Boolean(cellLink);
+        return `
+          <div class="pt-phone-scan-row">
+            <span class="pt-phone-scan-name">${uiIcon('radio', 11)} ${escapeHtml(bts.name)}</span>
+            ${linked
+              ? `<button type="button" class="pt-phone-mini-btn is-danger" data-phone-disconnect-link="${escapeHtml(cellLink.id)}">Putuskan</button>`
+              : `<button type="button" class="pt-phone-mini-btn is-connect" data-phone-connect-bts="${escapeHtml(bts.id)}">Hubungkan ${cellularMode.toUpperCase()}</button>`}
+          </div>`;
+      }).join('')}</div>`
+      : `<div style="font-size:9.5px;color:#64748b;">Tambahkan perangkat <strong>Tower BTS 4G / 5G</strong> dari panel kiri untuk sinyal seluler.</div>`;
+
+    hostEl.innerHTML = `
+      <div class="pt-phone-app-screen">
+        <div class="pt-phone-app-header">
+          <button type="button" class="pt-phone-back-btn" data-phone-go-home="1">${uiIcon('chevron-left', 16)}</button>
+          <div class="pt-phone-app-title">Wi-Fi, 4G/5G &amp; IP</div>
+          <span class="pt-phone-header-chip">${isCellConnected ? activeCellBadge : 'Wi-Fi'}</span>
+        </div>
+
+        <div class="pt-phone-scroll-area">
+          <div class="pt-phone-card">
+            <div class="pt-phone-setting-row">
+              <div>
+                <div class="pt-phone-setting-title">Wi-Fi (${escapeHtml(wifiPort)})</div>
+                <div class="pt-phone-setting-sub">${isWifiConnected ? `Tersambung ke ${escapeHtml(wifiPeer?.name || 'Access Point')}` : (wifiEnabled ? 'Pilih Access Point / Router di bawah' : 'Wi-Fi dimatikan')}</div>
+              </div>
+              <label class="pt-phone-switch" title="Aktifkan / Matikan Wi-Fi">
+                <input type="checkbox" id="pt-phone-wifi-toggle" ${wifiEnabled ? 'checked' : ''}>
+                <span class="pt-phone-switch-slider"></span>
+              </label>
+            </div>
+            ${wifiPickerHtml}
+          </div>
+
+          <div class="pt-phone-card">
+            <div class="pt-phone-setting-row">
+              <div>
+                <div class="pt-phone-setting-title">Data Seluler 4G / 5G (${escapeHtml(cellPort)})</div>
+                <div class="pt-phone-setting-sub">${isCellConnected ? `${activeCellBadge} Aktif &bull; ${escapeHtml(cellPeer?.name || 'Tower BTS')}` : (cellularEnabled ? 'Pilih Tower BTS di bawah untuk sambungkan 4G/5G' : 'Data seluler dimatikan')}</div>
+              </div>
+              <label class="pt-phone-switch" title="Aktifkan / Matikan Data Seluler 4G/5G">
+                <input type="checkbox" id="pt-phone-cell-toggle" ${cellularEnabled ? 'checked' : ''}>
+                <span class="pt-phone-switch-slider"></span>
+              </label>
+            </div>
+            <div class="pt-phone-seg" role="radiogroup" aria-label="Mode Jaringan Seluler">
+              <button type="button" class="pt-phone-seg-btn ${cellularMode === '5g' ? 'active' : ''}" data-phone-cellmode="5g">5G NR (Cepat)</button>
+              <button type="button" class="pt-phone-seg-btn ${cellularMode === '4g' ? 'active' : ''}" data-phone-cellmode="4g">4G LTE</button>
+            </div>
+            ${btsPickerHtml}
+            <div style="font-size:9.5px;color:#64748b;">APN: <strong style="color:#0f172a;font-family:ui-monospace,Consolas,monospace;">${escapeHtml(curApn)}</strong> &bull; Nirkabel murni (tanpa port kabel LAN)</div>
+          </div>
+
+          <div class="pt-phone-card">
+            <div class="pt-phone-section-mini">Mode Pengaturan IP (${escapeHtml(primaryPort)})</div>
+            <div class="pt-phone-seg" role="radiogroup" aria-label="Mode IP Smartphone">
+              <button type="button" class="pt-phone-seg-btn ${isDhcp ? 'active' : ''}" data-phone-ipmode="dhcp">DHCP (Otomatis)</button>
+              <button type="button" class="pt-phone-seg-btn ${!isDhcp ? 'active' : ''}" data-phone-ipmode="static">Statis (Manual)</button>
+            </div>
+
+            ${isDhcp ? `
+              <button type="button" id="pt-phone-dhcp-btn" class="pt-phone-action-btn is-secondary">
+                ${uiIcon('refresh-cw', 13)} <span>Minta IP Otomatis (DHCP)</span>
+              </button>
+            ` : ''}
+
+            ${pState.dhcpStatus ? `<div id="pt-phone-dhcp-status" class="pt-phone-info-note">${escapeHtml(pState.dhcpStatus)}</div>` : '<div id="pt-phone-dhcp-status" class="pt-phone-info-note hidden"></div>'}
+
+            <div class="pt-phone-form-list">
+              <label class="pt-phone-field">
+                <span>Alamat IPv4</span>
+                <input type="text" id="pt-phone-ip" value="${escapeHtml(curIp)}" ${isDhcp ? 'readonly' : ''} placeholder="192.168.10.25">
+              </label>
+              <label class="pt-phone-field">
+                <span>Subnet Mask</span>
+                <input type="text" id="pt-phone-mask" value="${escapeHtml(curMask)}" ${isDhcp ? 'readonly' : ''} placeholder="255.255.255.0">
+              </label>
+              <label class="pt-phone-field">
+                <span>Default Gateway</span>
+                <input type="text" id="pt-phone-gw" value="${escapeHtml(curGw)}" ${isDhcp ? 'readonly' : ''} placeholder="192.168.10.1">
+              </label>
+              <label class="pt-phone-field">
+                <span>DNS Server</span>
+                <input type="text" id="pt-phone-dns" value="${escapeHtml(curDns)}" ${isDhcp ? 'readonly' : ''} placeholder="8.8.8.8">
+              </label>
+              <label class="pt-phone-field">
+                <span>VLAN ID</span>
+                <input type="number" id="pt-phone-vlan" min="1" max="4094" value="${curVlan}">
+              </label>
+            </div>
+
+            <button type="button" id="pt-phone-ip-save" class="pt-phone-action-btn is-primary">
+              ${uiIcon('save', 13)} <span>Simpan Setelan IP</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    hostEl.querySelector('[data-phone-go-home]')?.addEventListener('click', () => {
+      pState.screen = 'home';
+      pState.toast = '';
+      this.render();
+    });
+
+    hostEl.querySelector('#pt-phone-wifi-toggle')?.addEventListener('change', (ev) => {
+      const nextUp = Boolean(ev.target.checked);
+      pState.toast = nextUp ? 'Wi-Fi Smartphone diaktifkan' : 'Wi-Fi Smartphone dimatikan';
+      this.simulator?.setInterfaceConfig?.(dev.id, wifiPort, { status: nextUp ? 'up' : 'down' });
+      this.render();
+    });
+
+    hostEl.querySelector('#pt-phone-cell-toggle')?.addEventListener('change', (ev) => {
+      const nextUp = Boolean(ev.target.checked);
+      pState.toast = nextUp ? `Data Seluler ${cellularMode.toUpperCase()} diaktifkan` : 'Data Seluler dimatikan';
+      this.deviceManager?.updateDevice?.(dev.id, { network: { cellularEnabled: nextUp } });
+      this.simulator?.setInterfaceConfig?.(dev.id, cellPort, { status: nextUp ? 'up' : 'down' });
+      this.render();
+    });
+
+    hostEl.querySelectorAll('[data-phone-cellmode]')?.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextBand = btn.getAttribute('data-phone-cellmode') === '4g' ? '4g' : '5g';
+        pState.toast = `Mode Seluler diubah ke ${nextBand === '5g' ? '5G NR' : '4G LTE'}`;
+        this.deviceManager?.updateDevice?.(dev.id, { network: { cellularMode: nextBand } });
+        if (cellLink?.id && this.cableManager?.updateConnection) {
+          this.cableManager.updateConnection(cellLink.id, {
+            cableCategory: nextBand === '4g' ? 'cellular-4g' : 'cellular-5g'
+          });
+        }
+        this.render();
+      });
+    });
+
+    // 1-Tap Connect Smartphone -> Wi-Fi AP / Router
+    hostEl.querySelectorAll('[data-phone-connect-wifi]')?.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetId = btn.getAttribute('data-phone-connect-wifi');
+        const ap = this.deviceManager?.getDeviceById?.(targetId);
+        if (!ap || !this.cableManager) return;
+        if (ctx.wifiLink?.id) this.cableManager.deleteConnection?.(ctx.wifiLink.id);
+        const apPorts = (this.simulator?.getDevicePortList?.(ap) || ap.ports || []).filter((p) => String(p?.type || '').toLowerCase() === 'wireless' || /^wlan/i.test(p?.name || ''));
+        const dstPort = apPorts[0]?.name || 'wlan0';
+        this.simulator?.setInterfaceConfig?.(dev.id, wifiPort, { status: 'up' });
+        this.cableManager.addConnection({
+          name: `${dev.name} (${wifiPort}) <-> ${ap.name} (${dstPort})`,
+          source: dev.id,
+          destination: ap.id,
+          type: 'wireless',
+          cableCategory: 'wireless-link',
+          status: 'active',
+          details: { portSource: wifiPort, portDestination: dstPort }
+        });
+        pState.toast = `Terhubung ke Wi-Fi ${ap.name}`;
+        this.render();
+      });
+    });
+
+    // 1-Tap Connect Smartphone -> Tower BTS 4G / 5G
+    hostEl.querySelectorAll('[data-phone-connect-bts]')?.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetId = btn.getAttribute('data-phone-connect-bts');
+        const bts = this.deviceManager?.getDeviceById?.(targetId);
+        if (!bts || !this.cableManager) return;
+        if (cellLink?.id) this.cableManager.deleteConnection?.(cellLink.id);
+        const allCables = this.cableManager.getAllConnections?.() || [];
+        const usedBts = new Set(allCables.filter((c) => c.source === bts.id || c.destination === bts.id).map((c) => (c.source === bts.id ? c.details?.portSource : c.details?.portDestination)));
+        const btsCellPorts = (this.simulator?.getDevicePortList?.(bts) || bts.ports || []).filter((p) => String(p?.type || '').toLowerCase() === 'cellular' || /^cell/i.test(p?.name || ''));
+        const dstPort = (btsCellPorts.find((p) => !usedBts.has(p.name)) || btsCellPorts[0])?.name || 'cell-5g-1';
+        this.deviceManager?.updateDevice?.(dev.id, { network: { cellularEnabled: true } });
+        this.simulator?.setInterfaceConfig?.(dev.id, cellPort, { status: 'up' });
+        this.cableManager.addConnection({
+          name: `${dev.name} (${cellPort}) <-> ${bts.name} (${dstPort})`,
+          source: dev.id,
+          destination: bts.id,
+          type: 'cellular',
+          cableCategory: cellularMode === '4g' ? 'cellular-4g' : 'cellular-5g',
+          status: 'active',
+          details: { portSource: cellPort, portDestination: dstPort }
+        });
+        pState.toast = `Terhubung ke ${bts.name} via ${cellularMode === '4g' ? '4G LTE' : '5G NR'}`;
+        this.render();
+      });
+    });
+
+    // 1-Tap Disconnect Wi-Fi or BTS link
+    hostEl.querySelectorAll('[data-phone-disconnect-link]')?.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cid = btn.getAttribute('data-phone-disconnect-link');
+        if (cid) this.cableManager?.deleteConnection?.(cid);
+        pState.toast = 'Koneksi nirkabel diputuskan';
+        this.render();
+      });
+    });
+
+    const runDhcp = () => {
+      const lease = this.simulator?.requestDhcpLease?.(dev.id, primaryPort);
+      if (lease?.success) {
+        pState.dhcpStatus = `DHCP berhasil: IP ${lease.leasedIp || ''} (GW ${lease.gateway || '-'}, DNS ${lease.dns || '-'})`;
+        pState.toast = `IP DHCP diterima: ${lease.leasedIp || ''}`;
+      } else {
+        pState.dhcpStatus = `DHCP gagal: ${(lease?.steps || []).slice(-1)[0] || 'Server DHCP tidak ditemukan'}`;
+        pState.toast = 'Gagal meminta IP DHCP';
+      }
+      this.render();
+    };
+
+    hostEl.querySelectorAll('[data-phone-ipmode]')?.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-phone-ipmode') === 'dhcp' ? 'dhcp' : 'static';
+        pState.toast = '';
+        this.deviceManager?.updateDevice?.(dev.id, { network: { connectionMode: mode } });
+        if (mode === 'dhcp') runDhcp();
+        else {
+          pState.dhcpStatus = '';
+          this.render();
+        }
+      });
+    });
+
+    hostEl.querySelector('#pt-phone-dhcp-btn')?.addEventListener('click', runDhcp);
+
+    hostEl.querySelector('#pt-phone-ip-save')?.addEventListener('click', () => {
+      const ip = hostEl.querySelector('#pt-phone-ip')?.value?.trim() || '';
+      const subnet = hostEl.querySelector('#pt-phone-mask')?.value?.trim() || '255.255.255.0';
+      const gateway = hostEl.querySelector('#pt-phone-gw')?.value?.trim() || '';
+      const dns = hostEl.querySelector('#pt-phone-dns')?.value?.trim() || '';
+      const vlan = Math.max(1, Math.min(4094, Number(hostEl.querySelector('#pt-phone-vlan')?.value || 1)));
+      const nextMode = isDhcp && !ip ? 'dhcp' : 'static';
+      pState.dhcpStatus = '';
+      pState.toast = ip ? `IP ${ip} berhasil disimpan` : 'Pengaturan jaringan disimpan';
+      this.deviceManager?.updateDevice?.(dev.id, {
+        network: { ip, subnet, gateway, dns, vlan, connectionMode: nextMode }
+      });
+      this.simulator?.setInterfaceConfig?.(dev.id, wifiPort, {
+        ip, subnet, vlan, status: wifiEnabled ? 'up' : 'down', dhcpClient: nextMode === 'dhcp'
+      });
+      this.simulator?.setInterfaceConfig?.(dev.id, cellPort, {
+        ip, subnet, vlan, status: cellularEnabled ? 'up' : 'down', dhcpClient: nextMode === 'dhcp'
+      });
+      this.render();
+    });
+  }
+
+  _renderPhoneBrowserScreen(hostEl, dev, ctx) {
+    const { pState } = ctx;
+    const allDevices = this.deviceManager?.getAllDevices?.() || [];
+    const quickDomains = ['smkn1beringin.sch.id', 'google.com'];
+    allDevices.forEach((d) => {
+      if (!d || d.id === dev.id) return;
+      const t = String(d.type || '').toLowerCase();
+      if (d.network?.domain && !quickDomains.includes(d.network.domain)) {
+        quickDomains.push(d.network.domain);
+      } else if ((t === 'server' || t === 'router' || t === 'isp') && d.network?.ip && quickDomains.length < 5) {
+        quickDomains.push(d.network.ip);
+      }
+    });
+
+    const curUrl = pState.url || '';
+    const webRes = pState.lastWebRes;
+
+    let viewportHtml = `
+      <div class="pt-phone-browser-start">
+        <div class="pt-phone-browser-logo">${uiIcon('globe', 26)}</div>
+        <div class="pt-phone-browser-welcome">Browser Smartphone</div>
+        <div class="pt-phone-browser-hint">Ketik alamat domain (contoh: <strong>smkn1beringin.sch.id</strong>, <strong>google.com</strong>) atau IP server tujuan untuk menguji DNS &amp; koneksi jaringan.</div>
+        <div class="pt-phone-bookmarks-grid">
+          ${quickDomains.map((dom) => `
+            <button type="button" class="pt-phone-bookmark-chip" data-phone-open-url="${escapeHtml(dom)}">
+              ${uiIcon('globe', 12)} <span>${escapeHtml(dom)}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+    `;
+
+    if (webRes && webRes.success) {
+      const badgeText = webRes.pageType === 'school-portal'
+        ? 'SERVER SEKOLAH AKTIF'
+        : (webRes.pageType === 'internet-search' ? 'INTERNET TERHUBUNG' : (webRes.pageType === 'router-webfig' ? 'WEB ADMIN PERANGKAT' : 'HTTP 200 OK'));
+      viewportHtml = `
+        <div class="pt-phone-web-ok">
+          <div class="pt-phone-web-banner">
+            <span class="pt-phone-http-badge">200 OK &bull; ${escapeHtml(badgeText)}</span>
+            <div class="pt-phone-web-title">${escapeHtml(webRes.pageTitle || webRes.host)}</div>
+            <div class="pt-phone-web-sub">${escapeHtml(webRes.pageSubtitle || '')}</div>
+          </div>
+
+          <div class="pt-phone-web-card">
+            <div class="pt-phone-web-row"><span>Domain / URL</span><strong>${escapeHtml(webRes.host)}</strong></div>
+            <div class="pt-phone-web-row"><span>Resolved IP</span><strong>${escapeHtml(webRes.resolvedIp || '-')}</strong></div>
+            <div class="pt-phone-web-row"><span>DNS Resolver</span><strong>${escapeHtml(webRes.dnsServer || '-')}</strong></div>
+            <div class="pt-phone-web-row"><span>Jaringan Aktif</span><strong>${escapeHtml(webRes.transportLabel || 'Wi-Fi')}</strong></div>
+            <div class="pt-phone-web-row"><span>Latensi / TTL</span><strong>${escapeHtml(String(webRes.latencyMs ?? '-'))} ms &bull; TTL ${escapeHtml(String(webRes.ttl ?? '-'))}</strong></div>
+            <div class="pt-phone-web-row"><span>Host Tujuan</span><strong>${escapeHtml(webRes.targetDevice?.name || '-')}</strong></div>
+          </div>
+
+          ${(webRes.hopNames?.length || 0) > 0 ? `
+            <div class="pt-phone-web-trace">
+              <div class="pt-phone-section-mini">Jalur Paket (${webRes.hopNames.length} Hop)</div>
+              <div class="pt-phone-trace-path">${webRes.hopNames.map((n) => `<span>${escapeHtml(n)}</span>`).join(' &rarr; ')}</div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    } else if (webRes && !webRes.success) {
+      const osi = webRes.osiLayers || {};
+      viewportHtml = `
+        <div class="pt-phone-web-err">
+          <div class="pt-phone-err-icon">${uiIcon('wifi-off', 26)}</div>
+          <div class="pt-phone-err-title">${escapeHtml(webRes.title || 'Situs Tidak Dapat Dijangkau')}</div>
+          <div class="pt-phone-err-code">${escapeHtml(webRes.code || 'ERR_CONNECTION_FAILED')}</div>
+          <div class="pt-phone-err-desc">${escapeHtml(webRes.reason || 'Gagal membuka halaman web.')}</div>
+          ${(osi.l1 || osi.l2 || osi.l3) ? `
+            <div class="pt-phone-osi-box">
+              <div><strong>L1:</strong> ${escapeHtml(osi.l1 || '-')}</div>
+              <div><strong>L2:</strong> ${escapeHtml(osi.l2 || '-')}</div>
+              <div><strong>L3:</strong> ${escapeHtml(osi.l3 || '-')}</div>
+            </div>
+          ` : ''}
+          <button type="button" id="pt-phone-err-open-settings" class="pt-phone-action-btn is-secondary">
+            ${uiIcon('wifi', 13)} <span>Periksa Setelan IP &amp; DNS</span>
+          </button>
+        </div>
+      `;
+    }
+
+    hostEl.innerHTML = `
+      <div class="pt-phone-app-screen">
+        <div class="pt-phone-browser-bar">
+          <button type="button" class="pt-phone-back-btn" data-phone-go-home="1" title="Kembali">${uiIcon('chevron-left', 15)}</button>
+          <div class="pt-phone-url-wrap">
+            <span class="pt-phone-url-icon">${uiIcon(webRes?.success ? 'lock' : 'globe', 12)}</span>
+            <input type="text" id="pt-phone-browser-url" value="${escapeHtml(curUrl)}" placeholder="smkn1beringin.sch.id / google.com" autocomplete="off" spellcheck="false">
+          </div>
+          <button type="button" id="pt-phone-browser-go" class="pt-phone-url-go" title="Buka Alamat Domain">Buka</button>
+          <button type="button" id="pt-phone-browser-refresh" class="pt-phone-back-btn" title="Muat Ulang">${uiIcon('refresh-cw', 13)}</button>
+        </div>
+
+        <div class="pt-phone-quickbar-strip">
+          ${quickDomains.map((dom) => `
+            <button type="button" class="pt-phone-quick-chip ${curUrl.toLowerCase().includes(dom.toLowerCase()) ? 'active' : ''}" data-phone-open-url="${escapeHtml(dom)}">${escapeHtml(dom)}</button>
+          `).join('')}
+        </div>
+
+        <div class="pt-phone-scroll-area pt-phone-browser-body">
+          ${viewportHtml}
+        </div>
+      </div>
+    `;
+
+    const navigateTo = (targetUrl) => {
+      const val = String(targetUrl || '').trim();
+      pState.url = val;
+      pState.toast = '';
+      if (!val) {
+        pState.lastWebRes = null;
+        this.render();
+        return;
+      }
+      const res = this.simulator?.simulateWebRequest?.(dev.id, val) || {
+        success: false,
+        code: 'ERR_SIMULATOR_UNAVAILABLE',
+        title: 'Simulator Tidak Tersedia',
+        reason: 'Engine simulasi jaringan tidak aktif.'
+      };
+      pState.lastWebRes = res;
+      if (res.pingResult) {
+        this.getJobsheetEngine?.()?.recordPingResult?.(res.pingResult);
+        eventBus.emit('topology:pdu-dispatched', { sourceId: dev.id, result: res.pingResult });
+      }
+      this.render();
+    };
+
+    hostEl.querySelector('[data-phone-go-home]')?.addEventListener('click', () => {
+      pState.screen = 'home';
+      pState.toast = '';
+      this.render();
+    });
+
+    const urlInput = hostEl.querySelector('#pt-phone-browser-url');
+    hostEl.querySelector('#pt-phone-browser-go')?.addEventListener('click', () => {
+      navigateTo(urlInput?.value || '');
+    });
+    hostEl.querySelector('#pt-phone-browser-refresh')?.addEventListener('click', () => {
+      navigateTo(urlInput?.value || pState.url || '');
+    });
+    urlInput?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        navigateTo(urlInput.value || '');
+      }
+    });
+    hostEl.querySelectorAll('[data-phone-open-url]')?.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        navigateTo(btn.getAttribute('data-phone-open-url') || '');
+      });
+    });
+    hostEl.querySelector('#pt-phone-err-open-settings')?.addEventListener('click', () => {
+      pState.screen = 'settings';
+      pState.toast = '';
+      this.render();
+    });
+  }
+
+  _renderPhonePingScreen(hostEl, dev, ctx) {
+    const { pState } = ctx;
+    const others = (this.deviceManager?.getAllDevices?.() || []).filter((d) => d.id !== dev.id);
+    const opts = others.map((d) => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)} (${escapeHtml(d.network?.ip || 'no IP')})</option>`).join('');
+    const lastPing = pState.lastPingRes;
+
+    hostEl.innerHTML = `
+      <div class="pt-phone-app-screen">
+        <div class="pt-phone-app-header">
+          <button type="button" class="pt-phone-back-btn" data-phone-go-home="1">${uiIcon('chevron-left', 16)}</button>
+          <div class="pt-phone-app-title">Cek Ping Jaringan</div>
+        </div>
+
+        <div class="pt-phone-scroll-area">
+          <div class="pt-phone-card">
+            <div class="pt-phone-form-list">
+              <label class="pt-phone-field">
+                <span>Perangkat Tujuan</span>
+                <select id="pt-phone-ping-target">${opts || '<option value="">(belum ada perangkat lain)</option>'}</select>
+              </label>
+              <label class="pt-phone-field">
+                <span>Atau Ketik IP Tujuan</span>
+                <input type="text" id="pt-phone-ping-ip" placeholder="192.168.10.1">
+              </label>
+            </div>
+            <button type="button" id="pt-phone-ping-run" class="pt-phone-action-btn is-primary">
+              ${uiIcon('play', 12)} <span>Kirim Ping</span>
+            </button>
+          </div>
+
+          ${lastPing ? `
+            <div class="pt-phone-card">
+              <div style="font-size:11.5px;font-weight:700;color:${lastPing.success ? '#16a34a' : '#dc2626'};">
+                ${lastPing.success ? 'PING BERHASIL' : 'PING GAGAL'}
+              </div>
+              <div style="font-size:11px;line-height:1.45;">${escapeHtml(lastPing.success ? lastPing.summary : (lastPing.reason || lastPing.summary))}</div>
+            </div>
+          ` : ''}
+        </div>
+      </div>
+    `;
+
+    hostEl.querySelector('[data-phone-go-home]')?.addEventListener('click', () => {
+      pState.screen = 'home';
+      pState.toast = '';
+      this.render();
+    });
+
+    hostEl.querySelector('#pt-phone-ping-run')?.addEventListener('click', () => {
+      const ipTyped = hostEl.querySelector('#pt-phone-ping-ip')?.value?.trim();
+      const selId = hostEl.querySelector('#pt-phone-ping-target')?.value?.trim();
+      const target = ipTyped || selId;
+      if (!target) return;
+      const res = this.simulator?.simulatePing?.(dev.id, target);
+      if (res) {
+        pState.lastPingRes = res;
+        this.getJobsheetEngine?.()?.recordPingResult?.(res);
+        eventBus.emit('topology:pdu-dispatched', { sourceId: dev.id, result: res });
+        this.render();
+      }
+    });
+  }
+
+  _renderPhoneAboutScreen(hostEl, dev, ctx) {
+    const { pState, wifiPort, cellPort, isWifiConnected, isCellConnected, activeCellBadge, wifiPeer, cellPeer, curIp } = ctx;
+    const glbUrl = dev.spatial3d?.customModelUrl || '';
+
+    hostEl.innerHTML = `
+      <div class="pt-phone-app-screen">
+        <div class="pt-phone-app-header">
+          <button type="button" class="pt-phone-back-btn" data-phone-go-home="1">${uiIcon('chevron-left', 16)}</button>
+          <div class="pt-phone-app-title">Info Smartphone</div>
+        </div>
+
+        <div class="pt-phone-scroll-area">
+          <div class="pt-phone-card">
+            <label class="pt-phone-field">
+              <span>Nama Smartphone</span>
+              <input type="text" id="pt-phone-name" value="${escapeHtml(dev.name || '')}">
+            </label>
+            <button type="button" id="pt-phone-save-name" class="pt-phone-action-btn is-primary">
+              ${uiIcon('save', 12)} <span>Simpan Nama</span>
+            </button>
+          </div>
+
+          <div class="pt-phone-card">
+            <div class="pt-phone-web-row"><span>Model</span><strong>${escapeHtml(dev.model || 'iPhone 18 Pro Max')}</strong></div>
+            <div class="pt-phone-web-row"><span>Wi-Fi (${escapeHtml(wifiPort)})</span><strong>${isWifiConnected ? `Terhubung (${escapeHtml(wifiPeer?.name || '-')})` : 'Terputus'}</strong></div>
+            <div class="pt-phone-web-row"><span>Seluler (${escapeHtml(cellPort)})</span><strong>${isCellConnected ? `${activeCellBadge} (${escapeHtml(cellPeer?.name || 'Tower BTS')})` : 'Belum ke BTS'}</strong></div>
+            <div class="pt-phone-web-row"><span>Alamat IP</span><strong>${escapeHtml(curIp || 'Belum diatur')}</strong></div>
+            <div class="pt-phone-web-row"><span>Gateway</span><strong>${escapeHtml(dev.network?.gateway || '-')}</strong></div>
+            <div class="pt-phone-web-row"><span>DNS</span><strong>${escapeHtml(dev.network?.dns || '-')}</strong></div>
+          </div>
+
+          <div class="pt-phone-card">
+            <div class="pt-phone-section-mini">Model 3D (.GLB)</div>
+            <div class="pt-phone-setting-sub">${glbUrl ? `Terpasang: ${escapeHtml(glbUrl)}` : 'Menggunakan model placeholder 3D bawaan.'}</div>
+            <button type="button" id="pt-phone-link-glb" class="pt-phone-action-btn is-secondary">
+              ${uiIcon('box', 12)} <span>${glbUrl ? 'Ganti Model .GLB' : 'Pasang Model .GLB'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    hostEl.querySelector('[data-phone-go-home]')?.addEventListener('click', () => {
+      pState.screen = 'home';
+      pState.toast = '';
+      this.render();
+    });
+
+    hostEl.querySelector('#pt-phone-save-name')?.addEventListener('click', () => {
+      const nextName = hostEl.querySelector('#pt-phone-name')?.value?.trim() || dev.name;
+      pState.toast = 'Nama perangkat diperbarui';
+      this.deviceManager?.updateDevice?.(dev.id, { name: nextName });
+      this.render();
+    });
+
+    hostEl.querySelector('#pt-phone-link-glb')?.addEventListener('click', () => {
+      const modal = this.getDevice3DModelModal?.();
+      if (modal?.show) {
+        this.hide();
+        modal.show(dev.id);
+      } else {
+        eventBus.emit('modal:open-device-3d-model', { deviceId: dev.id });
+      }
     });
   }
 }

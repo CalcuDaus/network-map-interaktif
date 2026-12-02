@@ -1,7 +1,7 @@
 
 
 # Project Memory — network-map-interaktif
-> 95 notes | Score threshold: >40
+> 111 notes | Score threshold: >40
 
 ## Safety — Never Run Destructive Commands
 
@@ -18,10 +18,21 @@
 
 **Stack:** JavaScript · DB: MySQL
 
-## 📝 NOTE: 1 uncommitted file(s) in working tree.\n\n## Project Standards
+## 📝 NOTE: 1 uncommitted file(s) in working tree.\n\n## Active: `js/map`
 
+- **Fixed null crash in Math — offloads heavy computation off the main thread — confirmed 6x**
+- **how-it-works in map-3d-nextgen-perf.js**
+- **Fixed null crash in Emerald — hardens HTTP security headers — confirmed 4x**
+- **Fixed null crash in Math — hardens HTTP security headers**
+- **Fixed null crash in Remove — hardens HTTP security headers**
+
+## Project Standards
+
+- Fixed null crash in Math — offloads heavy computation off the main thread — confirmed 6x
+- Fixed null crash in Emerald — hardens HTTP security headers — confirmed 4x
+- Fixed null crash in Quick — prevents XSS injection attacks — confirmed 4x
+- Git Commit: feat: implement 3D map engine subsystems, layouts, and works — confirmed 3x
 - Git Commit: feat: add core UI components, layout, topology simulation, a — confirmed 3x
-- Git Commit: feat: implement interactive 3D map engine, models, and UI co — confirmed 3x
 
 ## Learned Patterns
 

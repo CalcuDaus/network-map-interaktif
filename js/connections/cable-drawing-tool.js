@@ -331,12 +331,36 @@ export class CableDrawingTool {
     const srcDev = this.deviceManager.getDeviceById(this.sourceDeviceId);
     const destDev = this.deviceManager.getDeviceById(destDeviceId);
 
+    // Enforce wireless-only (Wi-Fi / 4G-5G Tower BTS) connectivity for Smartphones — never wired LAN cables!
+    const srcIsPhone = String(srcDev?.type || '').toLowerCase() === 'smartphone';
+    const dstIsPhone = String(destDev?.type || '').toLowerCase() === 'smartphone';
+    let effectiveCategory = this.selectedCategory;
+    if (srcIsPhone || dstIsPhone) {
+      const otherDev = srcIsPhone ? destDev : srcDev;
+      const otherType = String(otherDev?.type || '').toLowerCase();
+      const otherPorts = Array.isArray(otherDev?.ports) ? otherDev.ports : [];
+      const otherHasCellular = otherType === 'bts' || otherPorts.some((p) => String(p?.type || '').toLowerCase() === 'cellular');
+      const otherHasWifi = otherPorts.some((p) => String(p?.type || '').toLowerCase() === 'wireless' || /^wlan/i.test(p?.name || ''))
+        || ['access-point', 'ap', 'ont', 'router'].includes(otherType);
+
+      if (otherHasCellular) {
+        const phoneDev = srcIsPhone ? srcDev : destDev;
+        effectiveCategory = phoneDev?.network?.cellularMode === '4g' ? 'cellular-4g' : 'cellular-5g';
+      } else if (otherHasWifi) {
+        effectiveCategory = 'wireless-link';
+      } else {
+        this.showToast('Smartphone tidak memiliki port kabel LAN/Fiber — sambungkan ke AP/Router (Wi-Fi) atau Tower BTS (4G/5G).');
+        this.cancelDrawing();
+        return;
+      }
+    }
+
     // Create the connection with Pen Tool pathStyle & curveTension
     const newCable = this.cableManager.addConnection({
       name: `Link ${srcDev.name} -> ${destDev.name}`,
       source: this.sourceDeviceId,
       destination: destDeviceId,
-      cableCategory: this.selectedCategory,
+      cableCategory: effectiveCategory,
       route: [...this.waypoints],
       status: 'active',
       details: {

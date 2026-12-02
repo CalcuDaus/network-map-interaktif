@@ -306,7 +306,6 @@ class NetMapApp {
       historyManager: this.historyManager,
       onSeedSample: () => this.seedSampleTopology()
     });
-    this.setup3DControls();
 
     // 14f. Initialize Dual-Workspace Mode (Studio Bangunan 3D vs Lab Engineering Jaringan) & Packet Tracer
     const buildStudioContainer = document.getElementById('build-studio-palette-container');
@@ -346,6 +345,7 @@ class NetMapApp {
       devicePalette: this.devicePalette,
       getJobsheetEngine: () => this.jobsheetEngine
     });
+    this.setup3DControls();
     this.packetTracerPanel = new PacketTracerPanel({
       simulator: this.networkSimulator,
       deviceManager: this.deviceManager,
@@ -445,6 +445,9 @@ class NetMapApp {
     await this.loadOrSeedProject();
     this.projectStorage?.syncSessionModeFromAuth?.();
     this.workspaceController?.syncSessionGuardBanner?.();
+    if (stateManager.getViewMode() === 'topology') {
+      this.packetTracerCanvas?.activate?.();
+    }
 
     // 20. Final icon rendering, toolbar overflow guard, PWA & Mobile Landscape/Fullscreen UX
     this.renderIcons();
@@ -452,15 +455,7 @@ class NetMapApp {
     this.setupPwaSupport();
     this.setupMobileExperience();
 
-    // Show Quick-Start Welcome Launcher once on first visit (skip if Guest restored existing work)
-    if (!this._restoredGuestCanvas && this.onboardingModal?.shouldAutoShowWelcome?.()) {
-      setTimeout(() => {
-        if (!this.authModal?.isOpen?.()) {
-          this.onboardingModal.showWelcome();
-        }
-      }, 260);
-    }
-
+    // Land directly on the active workspace (Simulasi Jaringan + Mode Topologi) without auto-opening Welcome modal
     console.info('[NetMap] Phase 9 Application ready. Complete NetMap MVP operational.');
   }
 
@@ -929,6 +924,7 @@ class NetMapApp {
     const hud2dZoom = document.querySelector('.map-hud-controls');
     const hudCompass = document.getElementById('hud-compass');
 
+    let didInitial2dFit = false;
     const applyViewMode = (mode) => {
       const isTopology = mode === 'topology';
       const is3d = mode === '3d';
@@ -981,6 +977,22 @@ class NetMapApp {
       } else {
         this.packetTracerCanvas?.deactivate?.();
         this.map3DEngine?.deactivate();
+        if (this.mapEngine?.stage && konvaContainer) {
+          requestAnimationFrame(() => {
+            const w = konvaContainer.offsetWidth || 0;
+            const h = konvaContainer.offsetHeight || 0;
+            if (w > 0 && h > 0) {
+              this.mapEngine.stage.width(w);
+              this.mapEngine.stage.height(h);
+              if (!didInitial2dFit) {
+                didInitial2dFit = true;
+                this.mapEngine.interactions?.fitToScreen?.(30);
+              } else {
+                this.mapEngine.stage.batchDraw();
+              }
+            }
+          });
+        }
       }
     };
 

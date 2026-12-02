@@ -230,7 +230,7 @@ export const NETWORK_ICON_DEFS = {
   },
   'smartphone': {
     id: 'smartphone',
-    name: 'Smartphone Wi-Fi',
+    name: 'Smartphone Wi-Fi / 5G',
     category: 'endDevice',
     svg: (color = '#059669', bg = 'none') => `
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none">
@@ -238,6 +238,19 @@ export const NETWORK_ICON_DEFS = {
         <path d="M13 6h6" stroke="${color}" stroke-width="1.6" stroke-linecap="round"/>
         <circle cx="16" cy="25" r="1.3" fill="${color}"/>
         <path d="M13 13.5a4.5 4.5 0 0 1 6 0M11 11a7.5 7.5 0 0 1 10 0" stroke="${color}" stroke-width="1.5" stroke-linecap="round"/>
+      </svg>
+    `
+  },
+  'bts': {
+    id: 'bts',
+    name: 'Tower BTS 4G / 5G',
+    category: 'infrastructure',
+    svg: (color = '#0284c7', bg = 'none') => `
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none">
+        <circle cx="16" cy="9" r="2.2" fill="${color}"/>
+        <path d="M11.5 5.5a6.5 6.5 0 0 0 0 7M20.5 5.5a6.5 6.5 0 0 1 0 7" stroke="${color}" stroke-width="1.7" stroke-linecap="round"/>
+        <path d="M8 3.2a10.2 10.2 0 0 0 0 11.6M24 3.2a10.2 10.2 0 0 1 0 11.6" stroke="${color}" stroke-width="1.5" stroke-linecap="round"/>
+        <path d="M16 11v17M10.5 28l5.5-15 5.5 15M12.2 22.5h7.6M13.6 18h4.8" stroke="${color}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
     `
   },
@@ -659,6 +672,7 @@ export function getDefaultIconForType(type) {
     'pc': 'pc',
     'workstation': 'pc',
     'smartphone': 'smartphone',
+    'bts': 'bts',
     'isp': 'isp',
     'cloud': 'cloud',
     'internet': 'isp',

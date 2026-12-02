@@ -113,17 +113,38 @@ export function resolveAutoConnectPorts(sourceDev, destDev, cables = [], simulat
   const srcFree = getPorts(sourceDev).filter((p) => !srcUsed.has(p.name));
   const dstFree = getPorts(destDev).filter((p) => !dstUsed.has(p.name));
 
+  const isCellular = (p) => String(p?.type || '').toLowerCase() === 'cellular' || /^cell/i.test(p?.name || '');
   const isWireless = (p) => String(p?.type || '').toLowerCase() === 'wireless' || /^wlan/i.test(p?.name || '');
   const isFiber = (p) => ['sfp', 'sfp+', 'fiber', 'qsfp'].includes(String(p?.type || '').toLowerCase()) || /sfp|pon/i.test(p?.name || '');
-  const isCopper = (p) => !isWireless(p) && !isFiber(p);
+  const isCopper = (p) => !isWireless(p) && !isFiber(p) && !isCellular(p);
 
-  const srcHasOnlyWireless = getPorts(sourceDev).every(isWireless);
-  const dstHasOnlyWireless = getPorts(destDev).every(isWireless);
+  const isSmartphoneDev = (d) => String(d?.type || '').toLowerCase() === 'smartphone' || d?.slotId === 'pt-smartphone';
+  const srcIsPhone = isSmartphoneDev(sourceDev);
+  const dstIsPhone = isSmartphoneDev(destDev);
 
-  // 1. Wireless pair if either device is wireless-only or both prefer wireless
+  // 1. Cellular 4G / 5G pair (e.g. Smartphone <-> Tower BTS 4G/5G)
+  const srcCell = srcFree.find(isCellular);
+  const dstCell = dstFree.find(isCellular);
+  if (srcCell && dstCell) {
+    const phoneDev = srcIsPhone ? sourceDev : (dstIsPhone ? destDev : null);
+    const prefer4g = phoneDev?.network?.cellularMode === '4g'
+      || (/4g/i.test(srcCell.name) && !/5g/i.test(srcCell.name))
+      || (/4g/i.test(dstCell.name) && !/5g/i.test(dstCell.name));
+    return {
+      ok: true,
+      type: 'cellular',
+      cableCategory: prefer4g ? 'cellular-4g' : 'cellular-5g',
+      portSource: srcCell.name,
+      portDestination: dstCell.name
+    };
+  }
+
+  // 2. Wireless Wi-Fi pair (e.g. Smartphone <-> Access Point / Router / ONT)
   const srcWifi = srcFree.find(isWireless);
   const dstWifi = dstFree.find(isWireless);
-  if ((srcHasOnlyWireless || dstHasOnlyWireless) && srcWifi && dstWifi) {
+  const srcOnlyRadio = getPorts(sourceDev).every((p) => isWireless(p) || isCellular(p));
+  const dstOnlyRadio = getPorts(destDev).every((p) => isWireless(p) || isCellular(p));
+  if ((srcOnlyRadio || dstOnlyRadio) && srcWifi && dstWifi) {
     return {
       ok: true,
       type: 'wireless',
@@ -133,7 +154,15 @@ export function resolveAutoConnectPorts(sourceDev, destDev, cables = [], simulat
     };
   }
 
-  // 2. Standard Copper Ethernet (Cat6)
+  // Strict guard: Smartphones NEVER accept wired LAN / Fiber cables
+  if (srcIsPhone || dstIsPhone) {
+    return {
+      ok: false,
+      reason: 'Smartphone tidak memiliki port kabel LAN/Fiber — sambungkan ke Access Point/Router (Wi-Fi) atau ke Tower BTS (4G/5G).'
+    };
+  }
+
+  // 3. Standard Copper Ethernet (Cat6)
   const srcCop = srcFree.find(isCopper);
   const dstCop = dstFree.find(isCopper);
   if (srcCop && dstCop) {
@@ -146,7 +175,7 @@ export function resolveAutoConnectPorts(sourceDev, destDev, cables = [], simulat
     };
   }
 
-  // 3. Fiber Optic (SFP / Fiber)
+  // 4. Fiber Optic (SFP / Fiber)
   const srcFib = srcFree.find(isFiber);
   const dstFib = dstFree.find(isFiber);
   if (srcFib && dstFib) {
@@ -159,7 +188,7 @@ export function resolveAutoConnectPorts(sourceDev, destDev, cables = [], simulat
     };
   }
 
-  // 4. General wireless fallback
+  // 5. General wireless fallback
   if (srcWifi && dstWifi) {
     return {
       ok: true,
@@ -312,6 +341,8 @@ export class PacketTracerTopologyEngine {
           <option value="fiber-sm">Fiber SM</option>
           <option value="fiber-mm">Fiber MM</option>
           <option value="wireless-link">Wireless Wi-Fi</option>
+          <option value="cellular-5g">5G NR (Tower BTS)</option>
+          <option value="cellular-4g">4G LTE (Tower BTS)</option>
         </select>
         <button type="button" class="pt-topo-btn" data-pt-tool="simple-pdu" title="Kirim Simple PDU / Ping (P)">
           ${uiIcon('mail', 13)} <span>Simple PDU</span>
@@ -460,7 +491,30 @@ export class PacketTracerTopologyEngine {
             this.pendingCableSource = null;
             this.updateHint('');
             if (srcDev && srcDev.id !== hitDev.id) {
-              const cat = this.selectedManualCategory || 'cat6';
+              let cat = this.selectedManualCategory || 'cat6';
+              const srcIsPhone = String(srcDev.type || '').toLowerCase() === 'smartphone' || srcDev.slotId === 'pt-smartphone';
+              const dstIsPhone = String(hitDev.type || '').toLowerCase() === 'smartphone' || hitDev.slotId === 'pt-smartphone';
+              const srcPorts = this.simulator?.getDevicePortList?.(srcDev) || srcDev.ports || [];
+              const srcPortObj = srcPorts.find((p) => p.name === srcPort) || {};
+              const isCellPort = (p) => String(p?.type || '').toLowerCase() === 'cellular' || /^cell/i.test(p?.name || '');
+              const isWifiPort = (p) => String(p?.type || '').toLowerCase() === 'wireless' || /^wlan/i.test(p?.name || '');
+
+              if (srcIsPhone || dstIsPhone) {
+                if (isCellPort(srcPortObj) && isCellPort(portObj)) {
+                  if (cat !== 'cellular-4g' && cat !== 'cellular-5g') {
+                    const phoneDev = srcIsPhone ? srcDev : hitDev;
+                    cat = phoneDev?.network?.cellularMode === '4g' ? 'cellular-4g' : 'cellular-5g';
+                  }
+                } else if (isWifiPort(srcPortObj) && isWifiPort(portObj)) {
+                  cat = 'wireless-link';
+                } else {
+                  this.updateHint('Smartphone tidak mendukung kabel LAN/Fiber — pilih port Wi-Fi (wlan) atau Seluler 4G/5G (Tower BTS).');
+                  this.syncCanvasCursor(true);
+                  this.requestRender();
+                  return;
+                }
+              }
+
               const catDef = getCableDefByCategory(cat);
               this._createTopologyCable(srcDev, hitDev, {
                 type: catDef.type || 'ethernet',
@@ -756,12 +810,41 @@ export class PacketTracerTopologyEngine {
       return;
     }
     this.nodeQuickBarEl.classList.remove('hidden');
+
+    const devType = String(dev.type || '').toLowerCase();
+    if (devType === 'smartphone' || dev.slotId === 'pt-smartphone') {
+      const isOnline = dev.status !== 'offline';
+      this.nodeQuickBarEl.innerHTML = `
+        <span class="pt-node-quick-title" title="${escapeHtml(dev.name)}">${escapeHtml(dev.name)}</span>
+        <button type="button" class="pt-topo-btn" data-pt-phone-screen="home">${uiIcon('smartphone', 12)} <span>Layar HP</span></button>
+        <button type="button" class="pt-topo-btn" data-pt-phone-screen="settings">${uiIcon('wifi', 12)} <span>Setelan IP</span></button>
+        <button type="button" class="pt-topo-btn" data-pt-phone-screen="browser">${uiIcon('globe', 12)} <span>Browser</span></button>
+        <button type="button" class="pt-topo-btn ${isOnline ? 'active' : ''}" data-pt-phone-power="toggle" title="${isOnline ? 'Matikan Daya Smartphone' : 'Nyalakan Daya Smartphone'}">
+          ${uiIcon('power', 12)} <span>${isOnline ? 'Power ON' : 'Power OFF'}</span>
+        </button>
+      `;
+
+      this.nodeQuickBarEl.querySelectorAll('[data-pt-phone-screen]')?.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.ptDeviceWindow?.show?.(dev.id, btn.getAttribute('data-pt-phone-screen'));
+        });
+      });
+      this.nodeQuickBarEl.querySelector('[data-pt-phone-power]')?.addEventListener('click', () => {
+        const latest = this.deviceManager?.getDeviceById?.(dev.id) || dev;
+        const nextStatus = latest.status === 'offline' ? 'online' : 'offline';
+        this.deviceManager?.updateDevice?.(dev.id, { status: nextStatus });
+        this._syncNodeQuickBar(this.deviceManager?.getDeviceById?.(dev.id) || { ...latest, status: nextStatus });
+        this.requestRender();
+      });
+      return;
+    }
+
     this.nodeQuickBarEl.innerHTML = `
       <span class="pt-node-quick-title" title="${escapeHtml(dev.name)}">${escapeHtml(dev.name)}</span>
       <button type="button" class="pt-topo-btn" data-pt-quick-tab="cli">${uiIcon('terminal', 12)} <span>Terminal</span></button>
       <button type="button" class="pt-topo-btn" data-pt-quick-tab="config">${uiIcon('sliders', 12)} <span>Config</span></button>
       <button type="button" class="pt-topo-btn" data-pt-quick-tab="physical">${uiIcon('cpu', 12)} <span>Physical</span></button>
-      ${['pc', 'computer', 'laptop', 'smartphone', 'server', 'nvr'].includes(String(dev.type || '').toLowerCase())
+      ${['pc', 'computer', 'laptop', 'server', 'nvr'].includes(devType)
         ? `<button type="button" class="pt-topo-btn" data-pt-quick-tab="desktop">${uiIcon('monitor', 12)} <span>Desktop</span></button>`
         : ''}
     `;
@@ -1100,21 +1183,12 @@ export class PacketTracerTopologyEngine {
 
       const catDef = getCableDefByCategory(cable.cableCategory);
       const lightInfo = computeLinkLightStates(cable, src, dst, this.simulator);
-      const isWireless = catDef.type === 'wireless';
+      const isCellular = catDef.type === 'cellular' || cable.cableCategory === 'cellular-5g' || cable.cableCategory === 'cellular-4g';
+      const isWireless = catDef.type === 'wireless' || isCellular;
+      const isDown = lightInfo.srcState === 'down';
+      const linkColor = isDown ? '#dc2626' : (cable.customColor || catDef.color || '#2563eb');
+      const isSelectedCable = cable.id === this.cableManager?.selectedCableId;
 
-      ctx.save();
-      ctx.beginPath();
-      if (isWireless || cable.cableCategory === 'fiber-sm') {
-        if (isWireless) ctx.setLineDash([7, 6]);
-      }
-      ctx.moveTo(p1.x, p1.y);
-      ctx.lineTo(p2.x, p2.y);
-      ctx.lineWidth = cable.id === this.cableManager?.selectedCableId ? 4 : 2.5;
-      ctx.strokeStyle = lightInfo.srcState === 'down' ? '#dc2626' : (cable.customColor || catDef.color || '#2563eb');
-      ctx.stroke();
-      ctx.restore();
-
-      // Link Lights near both endpoints
       const dx = p2.x - p1.x;
       const dy = p2.y - p1.y;
       const dist = Math.hypot(dx, dy) || 1;
@@ -1122,6 +1196,28 @@ export class PacketTracerTopologyEngine {
       const uy = dy / dist;
       const lightOffset = Math.min(dist * 0.34, 48);
 
+      if (isWireless) {
+        this._drawCiscoWirelessWaveLink(ctx, p1, p2, {
+          color: linkColor,
+          isCellular,
+          isDown,
+          isSelected: isSelectedCable,
+          badgeText: isCellular
+            ? (cable.cableCategory === 'cellular-4g' ? '4G LTE' : '5G NR')
+            : 'Wi-Fi'
+        });
+      } else {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.lineWidth = isSelectedCable ? 4 : 2.5;
+        ctx.strokeStyle = linkColor;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Link Lights near both endpoints
       this._drawLinkLight(ctx, p1.x + ux * lightOffset, p1.y + uy * lightOffset, lightInfo.srcColor);
       this._drawLinkLight(ctx, p2.x - ux * lightOffset, p2.y - uy * lightOffset, lightInfo.dstColor);
 
@@ -1262,6 +1358,101 @@ export class PacketTracerTopologyEngine {
       ctx.lineWidth = 2;
       ctx.stroke();
     }
+  }
+
+  _drawCiscoWirelessWaveLink(ctx, p1, p2, { color = '#06b6d4', isCellular = false, isDown = false, isSelected = false, badgeText = 'Wi-Fi' } = {}) {
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 1) return;
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const nx = -uy;
+    const ny = ux;
+    const angle = Math.atan2(dy, dx);
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = isSelected ? 3.4 : 2.2;
+
+    // 1. Iconic Cisco Packet Tracer repeating sinusoidal RF wave bursts along the link
+    const padStart = Math.min(34, dist * 0.18);
+    const padEnd = Math.min(34, dist * 0.18);
+    const span = Math.max(0, dist - padStart - padEnd);
+    if (span > 8) {
+      const amp = isCellular ? 6.2 : 5.2;
+      const wavelength = isCellular ? 15 : 17;
+      const steps = Math.max(16, Math.round(span / 2.5));
+      if (isDown) {
+        ctx.setLineDash([6, 6]);
+      } else {
+        // Grouped RF wave bursts (classic Packet Tracer look)
+        ctx.setLineDash([wavelength * 1.55, wavelength * 0.55]);
+      }
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const along = padStart + t * span;
+        const env = Math.sin(Math.min(1, t * 6) * (Math.PI / 2)) * Math.sin(Math.min(1, (1 - t) * 6) * (Math.PI / 2));
+        const wave = Math.sin((along / wavelength) * Math.PI * 2) * amp * env;
+        const wx = p1.x + ux * along + nx * wave;
+        const wy = p1.y + uy * along + ny * wave;
+        if (i === 0) ctx.moveTo(wx, wy);
+        else ctx.lineTo(wx, wy);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 2. Concentric RF signal emission arcs at both ends (like Cisco Packet Tracer wireless cone)
+    if (!isDown && dist > 68) {
+      ctx.globalAlpha = 0.72;
+      ctx.lineWidth = 1.6;
+      for (const r of [14, 21]) {
+        ctx.beginPath();
+        ctx.arc(p1.x + ux * 26, p1.y + uy * 26, r, angle - 0.52, angle + 0.52);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(p2.x - ux * 26, p2.y - uy * 26, r, angle + Math.PI - 0.52, angle + Math.PI + 0.52);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // 3. Midpoint wireless / cellular indicator pill with mini signal-strength bars
+    const mx = (p1.x + p2.x) * 0.5;
+    const my = (p1.y + p2.y) * 0.5 - 12;
+    const label = isDown ? `${badgeText} OFF` : badgeText;
+    ctx.font = '700 9px ui-monospace, monospace';
+    const textW = ctx.measureText(label).width;
+    const barAreaW = isDown ? 0 : 14;
+    const pillW = textW + barAreaW + 14;
+    const pillH = 16;
+
+    ctx.fillStyle = isDown ? 'rgba(127, 29, 29, 0.92)' : 'rgba(15, 23, 42, 0.9)';
+    ctx.beginPath();
+    ctx.roundRect(mx - pillW / 2, my - pillH / 2, pillW, pillH, 6);
+    ctx.fill();
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+
+    if (!isDown) {
+      const bx0 = mx - pillW / 2 + 6;
+      const by0 = my + 4.5;
+      ctx.fillStyle = color;
+      [3.5, 6, 8.5].forEach((bh, idx) => {
+        ctx.fillRect(bx0 + idx * 3.6, by0 - bh, 2.3, bh);
+      });
+    }
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, mx - pillW / 2 + 6 + barAreaW, my + 0.5);
+    ctx.restore();
   }
 
   _drawLinkLight(ctx, x, y, color) {

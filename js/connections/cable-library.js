@@ -51,12 +51,30 @@ export const CABLE_CATEGORIES = {
   },
   'wireless-link': {
     id: 'wireless-link',
-    name: 'Wireless Link (PtP / PtMP)',
+    name: 'Wireless Wi-Fi (AP / PtP)',
     type: 'wireless',
     color: '#06b6d4', // Cyan
     strokeWidth: 2.5,
     dash: [8, 6],
-    description: 'Koneksi nirkabel jarak jauh antar tiang/gedung'
+    description: 'Koneksi nirkabel Wi-Fi antar perangkat, Access Point, atau tiang/gedung'
+  },
+  'cellular-5g': {
+    id: 'cellular-5g',
+    name: 'Seluler 5G NR (Tower BTS)',
+    type: 'cellular',
+    color: '#10b981', // Emerald
+    strokeWidth: 2.5,
+    dash: [6, 4],
+    description: 'Koneksi jaringan seluler 5G NR berkecepatan tinggi antara Tower BTS dan Smartphone'
+  },
+  'cellular-4g': {
+    id: 'cellular-4g',
+    name: 'Seluler 4G LTE (Tower BTS)',
+    type: 'cellular',
+    color: '#0ea5e9', // Sky Blue
+    strokeWidth: 2.5,
+    dash: [5, 5],
+    description: 'Koneksi jaringan seluler 4G LTE antara Tower BTS dan Smartphone'
   },
   'coaxial': {
     id: 'coaxial',
@@ -113,7 +131,7 @@ export function getCableDefByCategory(category) {
 export function getMediaTypeByCableCategory(category) {
   if (category === 'fiber-sm' || category === 'fiber-mm') return 'fiber';
   if (category === 'coaxial') return 'coaxial';
-  if (category === 'wireless-link') return 'wireless';
+  if (category === 'wireless-link' || category === 'cellular-5g' || category === 'cellular-4g') return 'wireless';
   return 'twisted-pair';
 }
 

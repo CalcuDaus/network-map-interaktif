@@ -466,9 +466,9 @@ export function getDefaultDevicePorts(type = 'router', preset = '', customModelU
   }
 
   if (['pc', 'computer', 'workstation'].includes(type)) {
-    return makeRow([
-      { name: 'eth0', type: 'rj45', speed: '1G' }
-    ], 0.14, -0.25, 0.24);
+    return [
+      { name: 'eth0', type: 'rj45', speed: '1G', local3d: { x: 0.2279, y: 0.436, z: -0.07 } }
+    ];
   }
 
   if (type === 'laptop') {
@@ -479,9 +479,20 @@ export function getDefaultDevicePorts(type = 'router', preset = '', customModelU
   }
 
   if (type === 'smartphone') {
-    return makeRow([
-      { name: 'wlan0', type: 'wireless', speed: '867M' }
-    ], 0.12, 0, 0.18);
+    return [
+      { name: 'wlan0', type: 'wireless', speed: '867M', local3d: { x: 0, y: 0.24, z: 0 } },
+      { name: 'cell0', type: 'cellular', speed: '2.5G', local3d: { x: 0, y: 0.36, z: 0 } }
+    ];
+  }
+
+  if (type === 'bts') {
+    return [
+      { name: 'backhaul-SFP+', type: 'sfp+', speed: '10G', local3d: { x: -0.18, y: 0.25, z: 0.18 } },
+      { name: 'backhaul-eth0', type: 'rj45', speed: '1G', local3d: { x: 0.18, y: 0.25, z: 0.18 } },
+      { name: 'cell-5g-1', type: 'cellular', speed: '2.5G', local3d: { x: -0.22, y: 2.35, z: 0 } },
+      { name: 'cell-4g-1', type: 'cellular', speed: '300M', local3d: { x: 0.22, y: 2.35, z: 0 } },
+      { name: 'cell-5g-2', type: 'cellular', speed: '2.5G', local3d: { x: 0, y: 2.35, z: -0.22 } }
+    ];
   }
 
   if (['isp', 'cloud', 'internet'].includes(type)) {

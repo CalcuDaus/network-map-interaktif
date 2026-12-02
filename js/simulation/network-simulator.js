@@ -171,6 +171,12 @@ export function isApDevice(dev) {
   return type === 'access-point' || type.includes('ap') || type.includes('wifi');
 }
 
+export function isBtsDevice(dev) {
+  if (!dev) return false;
+  const type = String(dev.type || '').toLowerCase();
+  return type === 'bts' || type.includes('bts');
+}
+
 export function isIspDevice(dev) {
   if (!dev) return false;
   const type = String(dev.type || '').toLowerCase();
@@ -1323,6 +1329,298 @@ export class NetworkSimulator {
     return {
       ...ping,
       traceHops
+    };
+  }
+
+  /**
+   * Simulate an HTTP/HTTPS Web Browser request & DNS domain lookup from an end-device (e.g. Smartphone Browser).
+   * Validates Device Power, L1/L2 link state, DNS configuration, target Server/ISP/Host resolution, and real L3 routing via simulatePing().
+   * @param {string} sourceId
+   * @param {string} rawUrl
+   * @returns {Object}
+   */
+  simulateWebRequest(sourceId, rawUrl = '') {
+    const src = this._findDevice(sourceId);
+    const cleaned = String(rawUrl || '').trim();
+    if (!src) {
+      return {
+        success: false,
+        code: 'ERR_NO_SOURCE',
+        title: 'Perangkat Tidak Ditemukan',
+        reason: 'Perangkat sumber tidak ditemukan di topologi.'
+      };
+    }
+
+    if (src.status === 'offline') {
+      return {
+        success: false,
+        code: 'ERR_DEVICE_POWER_OFF',
+        title: 'Daya Perangkat Mati',
+        reason: `Perangkat "${src.name}" sedang Power OFF. Nyalakan daya terlebih dahulu.`,
+        osiLayers: { l1: 'POWER OFF', l2: 'Offline', l3: 'No Interface' }
+      };
+    }
+
+    if (!cleaned) {
+      return {
+        success: false,
+        code: 'ERR_INVALID_URL',
+        title: 'Alamat URL Kosong',
+        reason: 'Masukkan alamat domain (mis. smkn1beringin.sch.id, google.com) atau IP server tujuan.'
+      };
+    }
+
+    let protocol = 'https';
+    let withoutProto = cleaned;
+    const protoMatch = cleaned.match(/^(https?):\/\/(.+)$/i);
+    if (protoMatch) {
+      protocol = protoMatch[1].toLowerCase();
+      withoutProto = protoMatch[2];
+    }
+    const slashIdx = withoutProto.indexOf('/');
+    const hostPort = (slashIdx >= 0 ? withoutProto.slice(0, slashIdx) : withoutProto).trim();
+    const pathPart = slashIdx >= 0 ? withoutProto.slice(slashIdx) : '/';
+    const host = hostPort.replace(/:\d+$/, '').toLowerCase();
+    const fullUrl = `${protocol}://${host}${pathPart === '/' ? '' : pathPart}`;
+
+    if (!host) {
+      return {
+        success: false,
+        code: 'ERR_INVALID_URL',
+        title: 'Alamat Domain Tidak Valid',
+        reason: `Format alamat "${cleaned}" tidak valid.`
+      };
+    }
+
+    // Check active physical/wireless/cellular links & interface admin state on source device
+    const srcCables = this.cableManager?.getConnectionsByDeviceId?.(src.id) || [];
+    const activeSrcCables = srcCables.filter((c) => c && c.status !== 'damaged' && c.status !== 'inactive');
+
+    if (activeSrcCables.length === 0) {
+      const isPhone = String(src.type || '').toLowerCase() === 'smartphone';
+      return {
+        success: false,
+        code: 'ERR_INTERNET_DISCONNECTED',
+        title: isPhone ? 'Tidak Ada Sinyal Wi-Fi / 4G-5G' : 'Tidak Ada Koneksi Jaringan',
+        host,
+        url: fullUrl,
+        reason: isPhone
+          ? `"${src.name}" belum terhubung ke Access Point (Wi-Fi) maupun Tower BTS (4G/5G) di Mode Topologi.`
+          : `"${src.name}" belum tersambung ke Switch atau Router di Mode Topologi.`,
+        osiLayers: { l1: 'DISCONNECTED — Belum ada tautan aktif', l2: 'No link', l3: 'Unreachable' }
+      };
+    }
+
+    const upSrcCables = activeSrcCables.filter((c) => {
+      const boundPort = c.source === src.id ? c.details?.portSource : c.details?.portDestination;
+      if (!boundPort) return true;
+      const cfg = this.getEffectiveInterfaceConfig(src, boundPort);
+      return cfg?.status !== 'down';
+    });
+
+    if (upSrcCables.length === 0) {
+      const isPhone = String(src.type || '').toLowerCase() === 'smartphone';
+      return {
+        success: false,
+        code: 'ERR_INTERNET_DISCONNECTED',
+        title: isPhone ? 'Wi-Fi & Data Seluler Dimatikan' : 'Antarmuka Jaringan Dimatikan',
+        host,
+        url: fullUrl,
+        reason: isPhone
+          ? `Wi-Fi (wlan0) dan Data Seluler (cell0) pada "${src.name}" sedang OFF. Aktifkan salah satunya di Setelan HP.`
+          : `Port jaringan pada "${src.name}" sedang shutdown/OFF.`,
+        osiLayers: { l1: 'DOWN — Seluruh antarmuka aktif dimatikan', l2: 'Disconnected', l3: 'No route' }
+      };
+    }
+
+    // Determine active transport label (Wi-Fi / 5G NR / 4G LTE / RJ45 LAN)
+    const primaryUpCable = upSrcCables[0];
+    const primaryUpCat = String(primaryUpCable?.cableCategory || '').toLowerCase();
+    const transportLabel = primaryUpCat === 'cellular-5g'
+      ? '5G NR (Tower BTS)'
+      : primaryUpCat === 'cellular-4g'
+        ? '4G LTE (Tower BTS)'
+        : primaryUpCat === 'wireless-link'
+          ? 'Wi-Fi'
+          : 'RJ45 LAN';
+
+    const allDevices = this.deviceManager?.getAllDevices?.() || [];
+    const isDirectIp = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
+    const dnsServer = String(src.network?.dns || '').trim();
+
+    let targetDev = null;
+    let resolvedVia = 'Direct IP';
+
+    if (isDirectIp) {
+      targetDev = this._findDevice(host);
+      if (!targetDev) {
+        return {
+          success: false,
+          code: 'ERR_ADDRESS_UNREACHABLE',
+          title: 'Alamat IP Tidak Ditemukan',
+          host,
+          url: fullUrl,
+          resolvedIp: host,
+          dnsServer: dnsServer || 'Direct IP',
+          reason: `Tidak ada perangkat dengan IP ${host} pada topologi jaringan.`,
+          osiLayers: { l1: 'OK', l2: 'ARP Unresolved', l3: `Host ${host} tidak ada di topologi` }
+        };
+      }
+    } else {
+      const slugify = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9.-]+/g, '-').replace(/^-+|-+$/g, '');
+      const hostBase = host.replace(/\.(local|lan|internal)$/i, '');
+
+      // 1. Direct match against any device's explicit domain, hostname, or name slug
+      targetDev = allDevices.find((d) => {
+        if (!d || d.id === src.id) return false;
+        const devDomain = String(d.network?.domain || '').trim().toLowerCase();
+        const devHost = String(d.network?.hostname || '').trim().toLowerCase();
+        const devSlug = slugify(d.name);
+        return (
+          (devDomain && (devDomain === host || host.endsWith(`.${devDomain}`))) ||
+          (devHost && (devHost === host || devHost === hostBase)) ||
+          (devSlug && (devSlug === host || devSlug === hostBase))
+        );
+      }) || null;
+
+      const schoolDomainRe = /(^|\.)(smkn1beringin\.sch\.id|sekolah\.local|sekolah\.sch\.id|lms\.local|siakad\.sch\.id|server\.local|portal\.local)$/i;
+      const publicDomainRe = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
+
+      if (targetDev) {
+        resolvedVia = dnsServer ? `DNS ${dnsServer}` : 'Local Hostname';
+      } else if (schoolDomainRe.test(host)) {
+        // School / internal web domains map to Server Layanan (or ISP fallback if no Server present)
+        const schoolServer = allDevices.find((d) => d && d.id !== src.id && String(d.type || '').toLowerCase() === 'server') || null;
+        if (schoolServer) {
+          targetDev = schoolServer;
+          resolvedVia = dnsServer ? `DNS ${dnsServer}` : 'DNS Internal Sekolah';
+        } else {
+          const ispDev = allDevices.find((d) => d && d.id !== src.id && isIspDevice(d)) || null;
+          if (ispDev) {
+            if (!dnsServer) {
+              return {
+                success: false,
+                code: 'DNS_PROBE_FINISHED_BAD_CONFIG',
+                title: 'DNS Server Belum Diatur',
+                host,
+                url: fullUrl,
+                dnsServer: '-',
+                reason: `Alamat domain "${host}" memerlukan DNS Server. Buka Pengaturan IP di HP dan isi DNS (contoh: 8.8.8.8 atau IP Server DNS).`,
+                osiLayers: { l1: 'OK', l2: 'OK', l3: 'DNS Lookup gagal — DNS Server kosong' }
+              };
+            }
+            targetDev = ispDev;
+            resolvedVia = `DNS ${dnsServer}`;
+          }
+        }
+      } else if (publicDomainRe.test(host)) {
+        // Public Internet domains require DNS server + reachable Cloud/ISP Internet (or Web Server)
+        if (!dnsServer) {
+          return {
+            success: false,
+            code: 'DNS_PROBE_FINISHED_BAD_CONFIG',
+            title: 'DNS Server Belum Diatur',
+            host,
+            url: fullUrl,
+            dnsServer: '-',
+            reason: `Domain "${host}" tidak dapat diterjemahkan ke IP karena DNS Server pada HP masih kosong. Atur DNS (mis. 8.8.8.8) di menu Setelan IP.`,
+            osiLayers: { l1: 'OK', l2: 'OK', l3: 'DNS Lookup gagal — DNS belum diisi' }
+          };
+        }
+        const ispDev = allDevices.find((d) => d && d.id !== src.id && isIspDevice(d))
+          || allDevices.find((d) => d && d.id !== src.id && String(d.type || '').toLowerCase() === 'server')
+          || null;
+        if (ispDev) {
+          targetDev = ispDev;
+          resolvedVia = `DNS ${dnsServer}`;
+        }
+      }
+
+      if (!targetDev) {
+        return {
+          success: false,
+          code: 'DNS_PROBE_FINISHED_NXDOMAIN',
+          title: 'Alamat Domain Tidak Ditemukan',
+          host,
+          url: fullUrl,
+          dnsServer: dnsServer || '-',
+          reason: `Domain "${host}" tidak ditemukan di jaringan topologi. Tambahkan perangkat Server Layanan atau Cloud / ISP Internet lalu hubungkan ke jaringan.`,
+          osiLayers: { l1: 'OK', l2: 'OK', l3: `NXDOMAIN — ${host} tidak terdaftar` }
+        };
+      }
+    }
+
+    // Verify full L1-L3 connectivity using real simulatePing (VLAN, Gateway, Routing, NAT, Power)
+    const pingRes = this.simulatePing(src.id, isDirectIp ? host : targetDev.id);
+    const hopNames = (pingRes.hops || []).map((id) => this.deviceManager?.getDeviceById?.(id)?.name || id);
+
+    if (!pingRes.success) {
+      return {
+        success: false,
+        code: 'ERR_CONNECTION_TIMED_OUT',
+        title: 'Situs Tidak Dapat Dijangkau',
+        host,
+        url: fullUrl,
+        resolvedIp: pingRes.targetIp || targetDev.network?.ip || '-',
+        dnsServer: resolvedVia,
+        targetDevice: { id: targetDev.id, name: targetDev.name, type: targetDev.type },
+        hops: pingRes.hops || [],
+        hopNames,
+        reason: pingRes.reason || pingRes.summary,
+        osiLayers: pingRes.osiLayers,
+        pingResult: pingRes
+      };
+    }
+
+    const tType = String(targetDev.type || '').toLowerCase();
+    let pageType = 'generic-host';
+    let pageTitle = targetDev.name || host;
+    let pageSubtitle = `Layanan web aktif di ${pingRes.targetIp}`;
+
+    if (tType === 'server' || /smkn1beringin|sekolah|lms|siakad/i.test(host)) {
+      pageType = 'school-portal';
+      pageTitle = 'Portal Digital SMKN 1 Beringin';
+      pageSubtitle = `Server Web & LMS Sekolah (${targetDev.name})`;
+    } else if (isIspDevice(targetDev)) {
+      pageType = 'internet-search';
+      pageTitle = host;
+      pageSubtitle = `Terhubung ke Internet Publik melalui ${targetDev.name}`;
+    } else if (isRouterDevice(targetDev) || tType === 'access-point' || tType === 'ap') {
+      pageType = 'router-webfig';
+      pageTitle = `Web Admin — ${targetDev.name}`;
+      pageSubtitle = `${[targetDev.brand, targetDev.model].filter(Boolean).join(' ') || 'Network Gateway'} (${pingRes.targetIp})`;
+    } else if (tType === 'printer') {
+      pageType = 'printer-web';
+      pageTitle = `Printer Web UI — ${targetDev.name}`;
+      pageSubtitle = `Status Printer Siap Cetak (${pingRes.targetIp})`;
+    }
+
+    return {
+      success: true,
+      httpStatus: 200,
+      protocol,
+      host,
+      path: pathPart,
+      url: fullUrl,
+      resolvedIp: pingRes.targetIp || targetDev.network?.ip || '-',
+      dnsServer: resolvedVia,
+      latencyMs: pingRes.latencyMs,
+      ttl: pingRes.ttl,
+      hops: pingRes.hops || [],
+      hopNames,
+      osiLayers: pingRes.osiLayers,
+      targetDevice: {
+        id: targetDev.id,
+        name: targetDev.name,
+        type: targetDev.type,
+        brand: targetDev.brand || '',
+        model: targetDev.model || ''
+      },
+      pageType,
+      pageTitle,
+      pageSubtitle,
+      transportLabel,
+      pingResult: pingRes
     };
   }
 

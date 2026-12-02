@@ -177,7 +177,7 @@ export class DevicePalette {
         <div style="display: flex; flex-direction: column; gap: 6px;">
           <button id="btn-add-custom-device" class="btn btn-secondary btn-sm" 
                   title="Tambahkan perangkat jaringan 3D (.GLB) kustom Anda sendiri ke library"
-                  style="width: 100%; justify-content: center; gap: 6px; font-weight: 700; padding: 8px 10px; height: auto; border: 1.5px dashed var(--accent-blue, #2a5367); background: var(--bg-tertiary, #c4d7df); color: var(--accent-blue, #2a5367); cursor: pointer; border-radius: 8px; box-shadow: var(--shadow-sm);">
+                  style="width: 100%; justify-content: center; gap: 6px; font-weight: 700; padding: 8px 10px; height: auto; border: 1.5px dashed var(--accent-blue, #2a7c13); background: var(--bg-tertiary, #f2dac8); color: var(--accent-blue, #2a7c13); cursor: pointer; border-radius: 8px; box-shadow: var(--shadow-sm);">
             <i data-lucide="plus-circle" style="width: 15px; height: 15px; flex-shrink: 0;"></i>
             <span>Tambah Perangkat 3D (.GLB)</span>
           </button>
@@ -275,11 +275,11 @@ export class DevicePalette {
       return `
         <div style="padding: 18px 12px; text-align: center; color: var(--text-muted); font-size: 11.5px; background: var(--bg-primary); border-radius: 8px; border: 1px dashed var(--border-color); display: flex; flex-direction: column; gap: 8px; align-items: center;">
           <span>${this.searchQuery
-            ? `Tidak ada model perangkat .GLB yang cocok dengan "${escapeHtml(this.searchQuery)}".`
-            : 'Belum ada perangkat 3D (.GLB) di kategori ini.'}</span>
+          ? `Tidak ada model perangkat .GLB yang cocok dengan "${escapeHtml(this.searchQuery)}".`
+          : 'Belum ada perangkat 3D (.GLB) di kategori ini.'}</span>
           ${allGlbItems.length < getBuiltinGlbCustomTemplates().length ? `
             <button type="button" class="btn-restore-builtin-glbs"
-                    style="font-size: 11px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--accent-blue, #2a5367); background: rgba(42, 83, 103,0.08); color: var(--accent-blue, #2a5367); font-weight: 600; cursor: pointer;">
+                    style="font-size: 11px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--accent-blue, #2a7c13); background: rgba(42,124,19,0.08); color: var(--accent-blue, #2a7c13); font-weight: 600; cursor: pointer;">
               Pulihkan Model .GLB Bawaan
             </button>
           ` : ''}
@@ -292,11 +292,11 @@ export class DevicePalette {
       html += `
         <div class="palette-category-group" style="display: flex; flex-direction: column; gap: 6px;">
           <div class="category-header" style="display: flex; align-items: center; justify-content: space-between; padding: 2px 4px;">
-            <span style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: var(--accent-blue, #2a5367); display: flex; align-items: center; gap: 5px;">
-              <i data-lucide="box" style="width: 13px; height: 13px; color: var(--accent-blue, #2a5367);"></i>
+            <span style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: var(--accent-blue, #2a7c13); display: flex; align-items: center; gap: 5px;">
+              <i data-lucide="box" style="width: 13px; height: 13px; color: var(--accent-blue, #2a7c13);"></i>
               <span>Perangkat 3D (.GLB)</span>
             </span>
-            <span style="font-size: 10px; color: var(--accent-blue, #2a5367); background: rgba(42, 83, 103, 0.12); padding: 1px 6px; border-radius: 4px; font-weight: 700;">
+            <span style="font-size: 10px; color: var(--accent-blue, #2a7c13); background: rgba(42, 124, 19, 0.12); padding: 1px 6px; border-radius: 4px; font-weight: 700;">
               ${matchedCustom.length}
             </span>
           </div>
@@ -306,7 +306,7 @@ export class DevicePalette {
       matchedCustom.forEach((tmpl) => {
         const catKey = tmpl.category === 'end-device' ? 'endDevice' : tmpl.category;
         const cat = DEVICE_CATEGORIES[catKey] || DEVICE_CATEGORIES.core;
-        const catColor = cat.color || '#2a5367';
+        const catColor = cat.color || '#2a7c13';
         const isSelected = this.activeCustomTemplateToPlace?.id === tmpl.id;
         let thumbHtml = '';
         if (tmpl.customImage) {
@@ -322,7 +322,7 @@ export class DevicePalette {
                data-custom-template-id="${tmpl.id}"
                data-device-type="${tmpl.type || 'custom'}"
                data-category="${catKey || 'core'}"
-               style="background-color: var(--bg-primary); border: 1.5px solid var(--accent-cyan, #537b8e); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 4px; cursor: grab; transition: all 150ms ease; position: relative;">
+               style="background-color: var(--bg-primary); border: 1.5px solid var(--accent-cyan, #76c457); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 4px; cursor: grab; transition: all 150ms ease; position: relative;">
             <div style="display: flex; align-items: center; justify-content: space-between;">
               <div style="display: flex; align-items: center; gap: 6px; min-width: 0;">
                 <div style="width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.75); border-radius: 5px; flex-shrink: 0; overflow: hidden;">
@@ -342,7 +342,7 @@ export class DevicePalette {
             </div>
             <div class="palette-item-sub" style="display: flex; align-items: center; justify-content: space-between; gap: 4px;" title="${escapeHtml(tmpl.brand || '')} ${escapeHtml(tmpl.model || '')}">
               <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${tmpl.brand ? `${escapeHtml(tmpl.brand)} ${escapeHtml(tmpl.model || '')}` : (escapeHtml(tmpl.model) || '3D Model')}</span>
-              <span style="font-size: 8.5px; font-weight: 700; color: var(--accent-blue, #2a5367); background: rgba(42, 83, 103,0.12); padding: 0 4px; border-radius: 3px; flex-shrink: 0;">3D .GLB</span>
+              <span style="font-size: 8.5px; font-weight: 700; color: var(--accent-blue, #2a7c13); background: rgba(42,124,19,0.12); padding: 0 4px; border-radius: 3px; flex-shrink: 0;">3D .GLB</span>
             </div>
           </div>
         `;
@@ -356,7 +356,7 @@ export class DevicePalette {
         <div class="palette-category-group" style="display: flex; flex-direction: column; gap: 6px;">
           <div class="category-header" style="display: flex; align-items: center; justify-content: space-between; padding: 2px 4px;">
             <span style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: var(--text-secondary); display: flex; align-items: center; gap: 5px;">
-              <i data-lucide="monitor-smartphone" style="width: 13px; height: 13px; color: var(--accent-blue, #2a5367);"></i>
+              <i data-lucide="monitor-smartphone" style="width: 13px; height: 13px; color: var(--accent-blue, #2a7c13);"></i>
               <span>End-Device &amp; WAN (Slot Siap 3D)</span>
             </span>
             <span style="font-size: 10px; color: var(--text-secondary); background: var(--bg-primary); border: 1px solid var(--border-color); padding: 1px 6px; border-radius: 4px; font-weight: 700;">
@@ -382,7 +382,7 @@ export class DevicePalette {
                data-device-type="${slot.type}"
                data-category="${catKey || 'endDevice'}"
                title="${escapeHtml(slot.description || slot.name)}"
-               style="background-color: var(--bg-primary); border: 1.5px ${hasLinkedGlb ? 'solid' : 'dashed'} ${hasLinkedGlb ? 'var(--accent-cyan, #537b8e)' : 'var(--border-color)'}; border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 4px; cursor: grab; transition: all 150ms ease; position: relative;">
+               style="background-color: var(--bg-primary); border: 1.5px ${hasLinkedGlb ? 'solid' : 'dashed'} ${hasLinkedGlb ? 'var(--accent-cyan, #76c457)' : 'var(--border-color)'}; border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 4px; cursor: grab; transition: all 150ms ease; position: relative;">
             <div style="display: flex; align-items: center; justify-content: space-between;">
               <div style="display: flex; align-items: center; gap: 6px; min-width: 0;">
                 <div style="width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.75); border-radius: 5px; flex-shrink: 0; overflow: hidden;">
@@ -398,7 +398,7 @@ export class DevicePalette {
             </div>
             <div class="palette-item-sub" style="display: flex; align-items: center; justify-content: space-between; gap: 4px;">
               <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(slot.model || 'End-Device')}</span>
-              <span style="font-size: 8px; font-weight: 700; color: ${hasLinkedGlb ? 'var(--accent-blue, #2a5367)' : 'var(--text-muted)'}; background: ${hasLinkedGlb ? 'rgba(42, 83, 103,0.12)' : 'rgba(100,116,139,0.14)'}; padding: 0 4px; border-radius: 3px; flex-shrink: 0;">
+              <span style="font-size: 8px; font-weight: 700; color: ${hasLinkedGlb ? 'var(--accent-blue, #2a7c13)' : 'var(--text-muted)'}; background: ${hasLinkedGlb ? 'rgba(42,124,19,0.12)' : 'rgba(100,116,139,0.14)'}; padding: 0 4px; border-radius: 3px; flex-shrink: 0;">
                 ${hasLinkedGlb ? '3D .GLB' : 'Slot 3D'}
               </span>
             </div>

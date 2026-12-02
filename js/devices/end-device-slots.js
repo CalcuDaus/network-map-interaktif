@@ -11,16 +11,16 @@ const BASE_END_DEVICE_SLOTS = [
   {
     slotId: 'pt-pc',
     name: 'PC Desktop',
-    brand: 'Generic',
-    model: 'Workstation-PT',
+    brand: 'Workstation',
+    model: 'AIO Desktop PC (RJ45 1G)',
     type: 'pc',
     category: 'end-device',
     customIcon: 'pc',
     badgeCode: 'PC',
-    description: 'Komputer klien LAN dengan Command Prompt & konfigurasi IP Static/DHCP',
-    ports: [{ name: 'eth0', type: 'rj45', speed: '1G', local3d: { x: 0, y: 0.14, z: -0.25 } }],
-    network: { connectionMode: 'dhcp', vlan: 1 },
-    spatial3d: { elevationMeters: 0.75, mountType: 'floor', customModelUrl: '', modelScale: 1 }
+    description: 'Komputer Desktop 3D dengan port RJ45 Gigabit LAN di panel belakang, Command Prompt, Web Browser & IP Static/DHCP',
+    ports: [{ name: 'eth0', type: 'rj45', speed: '1G', local3d: { x: 0.2279, y: 0.436, z: -0.07 } }],
+    network: { connectionMode: 'dhcp', vlan: 1, dns: '8.8.8.8' },
+    spatial3d: { elevationMeters: 0.75, mountType: 'floor', customModelUrl: 'assets/models/computer.glb', modelScale: 0.72 }
   },
   {
     slotId: 'pt-laptop',
@@ -58,17 +58,40 @@ const BASE_END_DEVICE_SLOTS = [
   },
   {
     slotId: 'pt-smartphone',
-    name: 'Smartphone Wi-Fi',
-    brand: 'Generic',
-    model: 'SmartPhone-PT',
+    name: 'Smartphone Wi-Fi / 5G',
+    brand: 'Apple',
+    model: 'iPhone 18 Pro Max',
     type: 'smartphone',
     category: 'end-device',
     customIcon: 'smartphone',
     badgeCode: 'HP',
-    description: 'Perangkat mobile nirkabel untuk simulasi konektivitas Wi-Fi AP/Hotspot',
-    ports: [{ name: 'wlan0', type: 'wireless', speed: '867M', local3d: { x: 0, y: 0.12, z: 0 } }],
-    network: { connectionMode: 'dhcp', vlan: 1 },
-    spatial3d: { elevationMeters: 0.9, mountType: 'floor', customModelUrl: '', modelScale: 1 }
+    description: 'Smartphone 3D nirkabel (Wi-Fi AP & Jaringan Seluler 4G/5G Tower BTS — tanpa port kabel LAN)',
+    ports: [
+      { name: 'wlan0', type: 'wireless', speed: '867M', local3d: { x: 0, y: 0.24, z: 0 } },
+      { name: 'cell0', type: 'cellular', speed: '2.5G', local3d: { x: 0, y: 0.36, z: 0 } }
+    ],
+    network: { connectionMode: 'dhcp', vlan: 1, cellularMode: '5g', cellularEnabled: true, apn: 'internet.smkn1.id' },
+    spatial3d: { elevationMeters: 0.9, mountType: 'floor', customModelUrl: 'assets/models/smartphone_iphone_18.glb', modelScale: 0.42 }
+  },
+  {
+    slotId: 'pt-bts-tower',
+    name: 'Tower BTS 4G / 5G',
+    brand: 'Telco',
+    model: 'BTS-5G-NR',
+    type: 'bts',
+    category: 'infrastructure',
+    customIcon: 'bts',
+    badgeCode: 'BTS',
+    description: 'Menara pemancar seluler 4G LTE & 5G NR untuk konektivitas data Smartphone menuju Router/ISP',
+    ports: [
+      { name: 'backhaul-SFP+', type: 'sfp+', speed: '10G', local3d: { x: -0.18, y: 0.25, z: 0.18 } },
+      { name: 'backhaul-eth0', type: 'rj45', speed: '1G', local3d: { x: 0.18, y: 0.25, z: 0.18 } },
+      { name: 'cell-5g-1', type: 'cellular', speed: '2.5G', local3d: { x: -0.22, y: 2.35, z: 0 } },
+      { name: 'cell-4g-1', type: 'cellular', speed: '300M', local3d: { x: 0.22, y: 2.35, z: 0 } },
+      { name: 'cell-5g-2', type: 'cellular', speed: '2.5G', local3d: { x: 0, y: 2.35, z: -0.22 } }
+    ],
+    network: { connectionMode: 'static', vlan: 1, cellularBands: ['4G LTE', '5G NR'] },
+    spatial3d: { elevationMeters: 0, mountType: 'floor', customModelUrl: '', modelScale: 1 }
   },
   {
     slotId: 'pt-cloud-isp',

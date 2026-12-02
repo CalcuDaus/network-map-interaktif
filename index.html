@@ -76,6 +76,7 @@
 <body class="hide-footer-status">
   <script>
     try {
+      document.body.setAttribute('data-workspace', 'network');
       if (localStorage.getItem('netmap_show_footer_v1') === '1') {
         document.body.classList.remove('hide-footer-status');
       }
@@ -156,12 +157,12 @@
 
         <!-- Topologi / 2D / 3D Map View Switcher -->
         <div class="segmented-control view-switcher" role="group" aria-label="Tampilan Peta">
-          <button id="btn-view-topology" class="segmented-item view-switch-btn ws-network-only" data-view="topology"
+          <button id="btn-view-topology" class="segmented-item view-switch-btn ws-network-only active" data-view="topology"
             title="Mode Topologi Logis interaktif ala Cisco Packet Tracer">
             <i data-lucide="git-fork" style="width: 14px; height: 14px;"></i>
             <span>Topologi</span>
           </button>
-          <button id="btn-view-2d" class="segmented-item view-switch-btn active" data-view="2d"
+          <button id="btn-view-2d" class="segmented-item view-switch-btn" data-view="2d"
             title="Tampilan Denah 2D (Konva)">
             <i data-lucide="map" style="width: 14px; height: 14px;"></i>
             <span>2D Map</span>
@@ -638,8 +639,8 @@
             </button>
           </div>
           <div class="mob-dock-seg" role="group" aria-label="Tampilan Topologi 2D 3D">
-            <button type="button" id="btn-mob-view-topology" class="mob-dock-seg-btn ws-network-only" data-mob-view="topology" title="Mode Topologi">Topo</button>
-            <button type="button" id="btn-mob-view-2d" class="mob-dock-seg-btn active" data-mob-view="2d">2D</button>
+            <button type="button" id="btn-mob-view-topology" class="mob-dock-seg-btn ws-network-only active" data-mob-view="topology" title="Mode Topologi">Topo</button>
+            <button type="button" id="btn-mob-view-2d" class="mob-dock-seg-btn" data-mob-view="2d">2D</button>
             <button type="button" id="btn-mob-view-3d" class="mob-dock-seg-btn" data-mob-view="3d">3D</button>
           </div>
           <div class="mob-dock-seg" role="group" aria-label="Mode Kanvas">
@@ -713,10 +714,10 @@
         </button>
 
         <!-- Cisco Packet Tracer Interactive Topology Container -->
-        <div id="topology-workspace-container" class="topology-workspace-container hidden" style="display: none;" aria-label="Kanvas Mode Topologi"></div>
+        <div id="topology-workspace-container" class="topology-workspace-container" style="display: block;" aria-label="Kanvas Mode Topologi"></div>
 
         <!-- Konva Stage Container -->
-        <div id="konva-stage-container"></div>
+        <div id="konva-stage-container" class="hidden" style="display: none;"></div>
 
         <!-- Three.js 3D Map Container -->
         <div id="map-3d-container" class="hidden" style="display: none;" aria-label="Peta Infrastruktur 3D"></div>
@@ -1157,13 +1158,13 @@
         </div>
 
         <!-- Compass / North Indicator (Top Right) -->
-        <button id="hud-compass" class="map-compass-hud" title="Reset Orientasi / Skala 100%">
+        <button id="hud-compass" class="map-compass-hud hidden" style="display: none;" title="Reset Orientasi / Skala 100%">
           <span>N</span>
           <i data-lucide="compass" style="width: 14px; height: 14px; margin-top: -2px;"></i>
         </button>
 
         <!-- Floating HUD Zoom Controls (Bottom Right) -->
-        <div class="map-hud-controls">
+        <div class="map-hud-controls hidden" style="display: none;">
           <div class="hud-button-group">
             <button id="hud-zoom-in" class="hud-btn" title="Zoom In">
               <i data-lucide="plus" style="width: 18px; height: 18px;"></i>

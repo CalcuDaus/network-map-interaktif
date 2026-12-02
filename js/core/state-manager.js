@@ -32,8 +32,8 @@ class StateManager {
       sessionMode: 'master-readonly',
       // Active guided jobsheet ID when practicing in Sandbox
       activeJobsheetId: null,
-      // Active viewport renderer mode: '2d' | '3d'
-      viewMode: '2d',
+      // Active viewport renderer mode: 'topology' (default) | '2d' | '3d'
+      viewMode: 'topology',
       // Current interaction mode: 'navigate' | 'select' | 'add-device' | 'draw-cable' | 'edit' | 'delete'
       mode: 'navigate',
       // Selected 3D builder object ID

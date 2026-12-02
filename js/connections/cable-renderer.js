@@ -101,6 +101,38 @@ export class CableRenderer {
     };
   }
 
+  _buildWirelessWavePoints(flatPoints, amp = 5, wavelength = 16) {
+    if (!Array.isArray(flatPoints) || flatPoints.length < 4) return flatPoints;
+    const out = [];
+    for (let s = 0; s < flatPoints.length - 2; s += 2) {
+      const x1 = flatPoints[s];
+      const y1 = flatPoints[s + 1];
+      const x2 = flatPoints[s + 2];
+      const y2 = flatPoints[s + 3];
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 12) {
+        if (out.length === 0) out.push(x1, y1);
+        out.push(x2, y2);
+        continue;
+      }
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const nx = -uy;
+      const ny = ux;
+      const steps = Math.max(12, Math.min(180, Math.round(dist / 3)));
+      for (let i = (s === 0 ? 0 : 1); i <= steps; i++) {
+        const t = i / steps;
+        const along = t * dist;
+        const env = Math.sin(Math.min(1, t * 5) * (Math.PI / 2)) * Math.sin(Math.min(1, (1 - t) * 5) * (Math.PI / 2));
+        const wave = Math.sin((along / wavelength) * Math.PI * 2) * amp * env;
+        out.push(x1 + ux * along + nx * wave, y1 + uy * along + ny * wave);
+      }
+    }
+    return out;
+  }
+
   /**
    * Render or update a cable polyline on connectionLayer
    * @param {Object} cable 
@@ -116,7 +148,12 @@ export class CableRenderer {
     const statusDef = CABLE_STATUSES[cable.status] || CABLE_STATUSES.active;
 
     // Calculate flat points: [srcX, srcY, wp1X, wp1Y, ..., destX, destY]
-    const flatPoints = this.calculateFlatPixelPoints(cable, sourceDev, destDev);
+    const rawFlatPoints = this.calculateFlatPixelPoints(cable, sourceDev, destDev);
+    const isWirelessLink = catDef.type === 'wireless' || catDef.type === 'cellular'
+      || cable.cableCategory === 'wireless-link' || cable.cableCategory === 'cellular-4g' || cable.cableCategory === 'cellular-5g';
+    const flatPoints = isWirelessLink && cable.status !== 'damaged'
+      ? this._buildWirelessWavePoints(rawFlatPoints, catDef.type === 'cellular' ? 6 : 5, 16)
+      : rawFlatPoints;
 
     let line = this.lineMap.get(cable.id);
 

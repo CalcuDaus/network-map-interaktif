@@ -12,7 +12,7 @@ const glbCache = new Map(); // url -> Promise<THREE.Group>
 const glbCollisionCache = new Map(); // url -> CollisionProfile
 const OFFLINE_GLB_BUNDLE_URL = 'assets/vendor/glb-offline-bundle.js';
 
-const NON_ENTERABLE_GLB_RE = /(?:^|\/)(?:pohon_|batu_kolam|wastafel_|tong_sampah|keran_|plank_|banner_|penunjuk_arah|rak_bunga|tempat_duduk|kandang_burung|tandon_air|mikrotik_|ruijie_|tp_link_|dahua_|hpe_)/i;
+const NON_ENTERABLE_GLB_RE = /(?:^|\/)(?:pohon_|batu_kolam|wastafel_|tong_sampah|keran_|plank_|banner_|penunjuk_arah|rak_bunga|tempat_duduk|kandang_burung|tandon_air|mikrotik_|ruijie_|tp_link_|dahua_|hpe_|computer\.glb|smartphone_|iphone_)/i;
 
 /**
  * Determine whether a GLB URL represents a walk-inside building needing door extraction & triangle collision baking.
@@ -1884,9 +1884,9 @@ export function parseGlbPortNodeName(rawName = '', userData = {}) {
   }
   if (parts.length >= 2) {
     const cand = parts[parts.length - 1].toLowerCase();
-    if (['rj45', 'sfp+', 'sfp', 'fiber', 'fo', 'coax', 'wireless', 'wlan'].includes(cand)) {
+    if (['rj45', 'sfp+', 'sfp', 'fiber', 'fo', 'coax', 'wireless', 'wlan', 'cellular', '4g', '5g'].includes(cand)) {
       parts.pop();
-      type = cand === 'fo' ? 'fiber' : cand === 'wlan' ? 'wireless' : cand;
+      type = cand === 'fo' ? 'fiber' : cand === 'wlan' ? 'wireless' : (cand === '4g' || cand === '5g') ? 'cellular' : cand;
     }
   }
   let name = parts.join('_') || 'port1';
@@ -2286,6 +2286,58 @@ export function createDevice3DMesh(device, catColorHex = '#2a5367', statusColorH
     lens.position.set(0, 0.26, 0.35);
     group.add(lens);
     addBox(group, 0.06, 0.06, 0.04, 0, 0.33, 0.35, ledMat);
+    return group;
+  }
+
+  // 7b. Cellular Tower BTS 4G / 5G (Lattice Steel Mast + 3-Sector 5G Panel Antennas + Beacon)
+  if (type === 'bts') {
+    const redSteel = makeMat(0xdc2626, { metalness: 0.45, roughness: 0.42 });
+    const whiteSteel = makeMat(0xf8fafc, { metalness: 0.35, roughness: 0.38 });
+    const panelMat = makeMat(0xe2e8f0, { metalness: 0.25, roughness: 0.32 });
+    const beaconMat = makeMat(0xef4444, { emissive: 0xef4444, emissiveIntensity: 1.2, roughness: 0.2 });
+
+    // Concrete equipment base pad & outdoor BTS cabinet
+    addBox(group, 1.15, 0.14, 1.15, 0, 0.07, 0, bodyDark);
+    addBox(group, 0.42, 0.48, 0.34, 0, 0.38, 0.22, bodySilver);
+    addBox(group, 0.08, 0.05, 0.03, 0.12, 0.52, 0.4, ledMat);
+
+    // 4-section red/white tapered steel mast (total height ~2.8m normalized)
+    const segH = 0.62;
+    for (let s = 0; s < 4; s++) {
+      const yMid = 0.14 + segH * s + segH / 2;
+      const rBot = 0.26 - s * 0.04;
+      const rTop = 0.22 - s * 0.04;
+      const mastSeg = new THREE.Mesh(
+        new THREE.CylinderGeometry(rTop, rBot, segH, 4),
+        s % 2 === 0 ? redSteel : whiteSteel
+      );
+      mastSeg.position.set(0, yMid, 0);
+      mastSeg.rotation.y = Math.PI / 4;
+      group.add(mastSeg);
+    }
+
+    // Antenna mounting ring + 3x directional 4G/5G sector panel antennas (120° apart)
+    const topY = 2.38;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.025, 8, 18), bodySilver);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(0, topY, 0);
+    group.add(ring);
+
+    for (let a = 0; a < 3; a++) {
+      const ang = (a * Math.PI * 2) / 3;
+      const ant = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.54, 0.07), panelMat);
+      ant.position.set(Math.sin(ang) * 0.3, topY + 0.04, Math.cos(ang) * 0.3);
+      ant.rotation.y = ang;
+      group.add(ant);
+    }
+
+    // Lightning rod & red aviation warning beacon
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.022, 0.45, 8), bodySilver);
+    rod.position.set(0, topY + 0.4, 0);
+    group.add(rod);
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 10), beaconMat);
+    beacon.position.set(0, topY + 0.63, 0);
+    group.add(beacon);
     return group;
   }
 
