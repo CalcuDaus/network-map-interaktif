@@ -209,6 +209,10 @@
             <i data-lucide="chevron-down" style="width: 13px; height: 13px; opacity: 0.7;"></i>
           </button>
           <div id="navbar-menu-dropdown" class="navbar-dropdown-panel" role="menu">
+            <div class="mobile-dd-modal-header">
+              <span class="mobile-dd-modal-title">Menu Fitur</span>
+              <button type="button" class="mobile-dd-close-btn" data-mobile-dd-close title="Tutup" aria-label="Tutup Menu">&times;</button>
+            </div>
             <button id="btn-open-topology" class="navbar-dropdown-item ws-network-only" role="menuitem"
               title="Buka Diagram Topologi Jaringan (Fisik & Logis)">
               <i data-lucide="git-fork" style="width: 14px; height: 14px; color: var(--accent-blue);"></i>
@@ -262,10 +266,13 @@
                 <i data-lucide="sliders-horizontal" style="width: 13px; height: 13px; color: var(--accent-green);"></i>
                 <span>Visibilitas &amp; Filter Tampilan</span>
               </span>
-              <button type="button" id="btn-view-filter-reset" class="vf-reset-btn"
-                title="Tampilkan semua layer &amp; filter">
-                Tampilkan Semua
-              </button>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button type="button" id="btn-view-filter-reset" class="vf-reset-btn"
+                  title="Tampilkan semua layer &amp; filter">
+                  Tampilkan Semua
+                </button>
+                <button type="button" class="mobile-dd-close-btn" data-mobile-dd-close title="Tutup" aria-label="Tutup Filter">&times;</button>
+              </div>
             </div>
 
             <div class="vf-grid">
@@ -357,6 +364,10 @@
             <i data-lucide="search" style="width: 15px; height: 15px;"></i>
           </button>
           <div id="navbar-search-dropdown" class="navbar-dropdown-panel navbar-search-panel">
+            <div class="mobile-dd-modal-header">
+              <span class="mobile-dd-modal-title">Cari Perangkat / Gedung / IP</span>
+              <button type="button" class="mobile-dd-close-btn" data-mobile-dd-close title="Tutup" aria-label="Tutup Pencarian">&times;</button>
+            </div>
             <div class="search-box">
               <i data-lucide="search" style="width: 15px; height: 15px; color: var(--text-muted);"></i>
               <input type="text" id="global-search-input" placeholder="Cari gedung / catatan / IP / VLAN..."
@@ -386,6 +397,7 @@
                   <i data-lucide="moon" id="theme-toggle-icon" style="width: 13px; height: 13px;"></i>
                   <span>Mode Gelap</span>
                 </button>
+                <button type="button" class="mobile-dd-close-btn" data-mobile-dd-close title="Tutup" aria-label="Tutup Pengaturan">&times;</button>
               </div>
             </div>
 
@@ -792,6 +804,10 @@
               <i data-lucide="chevron-down" style="width: 11px; height: 11px; opacity: 0.75;"></i>
             </button>
             <div id="hud-3d-popover-camera" class="hud-3d-popover-panel" role="menu">
+              <div class="mobile-dd-modal-header">
+                <span class="mobile-dd-modal-title">Kamera 3D</span>
+                <button type="button" class="mobile-dd-close-btn" data-mobile-dd-close title="Tutup" aria-label="Tutup Kamera 3D">&times;</button>
+              </div>
               <div class="hud-3d-pop-title">Alat Navigasi Tambahan</div>
               <div class="hud-3d-pop-grid">
                 <button id="btn-3d-tool-pan" class="hud-3d-btn" data-tool3d="pan"
@@ -845,6 +861,10 @@
               <i data-lucide="chevron-down" style="width: 11px; height: 11px; opacity: 0.75;"></i>
             </button>
             <div id="hud-3d-popover-display" class="hud-3d-popover-panel" role="menu">
+              <div class="mobile-dd-modal-header">
+                <span class="mobile-dd-modal-title">Tampilan &amp; Kualitas 3D</span>
+                <button type="button" class="mobile-dd-close-btn" data-mobile-dd-close title="Tutup" aria-label="Tutup Tampilan 3D">&times;</button>
+              </div>
               <div class="hud-3d-pop-title">Skala &amp; Geometri</div>
               <div class="hud-3d-pop-row ws-network-only">
                 <label class="hud-3d-inline" style="width:100%;justify-content:space-between;"
@@ -1334,6 +1354,8 @@
     </footer>
 
   </div>
+
+  <div id="mobile-dropdown-backdrop" class="mobile-dropdown-backdrop" aria-hidden="true"></div>
 
   <!-- Application Bootstrap (Bundled for file:// and http:// compatibility) -->
   <script src="js/bundle.js?v=20261123-buildiso-v36"></script>

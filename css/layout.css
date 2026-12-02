@@ -858,17 +858,163 @@ body.workspace-fullscreen .hud-3d-exit-fs-btn {
   padding: 5px 8px !important;
 }
 
-@media (max-width: 640px) {
-  .navbar-view-filter-panel,
-  .navbar-settings-panel {
-    position: fixed;
-    top: 52px;
-    left: 12px;
-    right: 12px;
-    min-width: 0;
-    max-width: none;
+.mobile-dropdown-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(3px);
+  z-index: 1080;
+}
+
+.mobile-dd-modal-header {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.mobile-dd-modal-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.mobile-dd-close-btn {
+  display: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-size: 18px;
+  line-height: 1;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mobile-dd-close-btn:hover {
+  background: var(--bg-hover);
+}
+
+/* Mobile & Compact Screens: Convert ALL Dropdown Menus into Centered Floating Modals */
+@media (max-width: 1024px) {
+  .mobile-dropdown-backdrop.active {
+    display: block;
   }
 
+  body.mobile-dropdown-open #app-toolbar {
+    z-index: 1090;
+  }
+
+  .navbar-dropdown.open .navbar-dropdown-panel {
+    position: fixed !important;
+    top: 50% !important;
+    left: 50% !important;
+    right: auto !important;
+    bottom: auto !important;
+    transform: translate(-50%, -50%) !important;
+    width: min(440px, calc(100vw - 24px)) !important;
+    min-width: 0 !important;
+    max-width: calc(100vw - 24px) !important;
+    max-height: min(84dvh, calc(100vh - 28px)) !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    padding: 12px 14px !important;
+    border-radius: 16px !important;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42) !important;
+    z-index: 1100 !important;
+  }
+
+  .navbar-dropdown.open .navbar-dropdown-panel .mobile-dd-modal-header,
+  .hud-3d-popover-panel.is-mobile-modal .mobile-dd-modal-header {
+    display: flex;
+  }
+
+  .navbar-dropdown.open .navbar-dropdown-panel .mobile-dd-close-btn,
+  .hud-3d-popover-panel.is-mobile-modal .mobile-dd-close-btn {
+    display: inline-flex;
+  }
+
+  .navbar-dropdown.open .navbar-search-panel .search-box {
+    width: 100% !important;
+    flex-wrap: wrap;
+  }
+
+  .navbar-dropdown.open .navbar-search-panel #search-suggestions-dropdown {
+    position: static !important;
+    top: auto !important;
+    left: auto !important;
+    right: auto !important;
+    width: 100% !important;
+    max-height: min(48dvh, 320px) !important;
+    margin-top: 8px !important;
+    box-shadow: none !important;
+    border-radius: 10px !important;
+  }
+}
+
+body.is-mobile-touch .mobile-dropdown-backdrop.active {
+  display: block;
+}
+
+body.is-mobile-touch.mobile-dropdown-open #app-toolbar {
+  z-index: 1090;
+}
+
+body.is-mobile-touch .navbar-dropdown.open .navbar-dropdown-panel {
+  position: fixed !important;
+  top: 50% !important;
+  left: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  transform: translate(-50%, -50%) !important;
+  width: min(440px, calc(100vw - 24px)) !important;
+  min-width: 0 !important;
+  max-width: calc(100vw - 24px) !important;
+  max-height: min(84dvh, calc(100vh - 28px)) !important;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch;
+  padding: 12px 14px !important;
+  border-radius: 16px !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42) !important;
+  z-index: 1100 !important;
+}
+
+body.is-mobile-touch .navbar-dropdown.open .navbar-dropdown-panel .mobile-dd-modal-header,
+body.is-mobile-touch .hud-3d-popover-panel.is-mobile-modal .mobile-dd-modal-header {
+  display: flex;
+}
+
+body.is-mobile-touch .navbar-dropdown.open .navbar-dropdown-panel .mobile-dd-close-btn,
+body.is-mobile-touch .hud-3d-popover-panel.is-mobile-modal .mobile-dd-close-btn {
+  display: inline-flex;
+}
+
+body.is-mobile-touch .navbar-dropdown.open .navbar-search-panel .search-box {
+  width: 100% !important;
+  flex-wrap: wrap;
+}
+
+body.is-mobile-touch .navbar-dropdown.open .navbar-search-panel #search-suggestions-dropdown {
+  position: static !important;
+  top: auto !important;
+  left: auto !important;
+  right: auto !important;
+  width: 100% !important;
+  max-height: min(48dvh, 320px) !important;
+  margin-top: 8px !important;
+  box-shadow: none !important;
+  border-radius: 10px !important;
+}
+
+@media (max-width: 640px) {
   .vf-grid,
   .gs-grid {
     grid-template-columns: 1fr;

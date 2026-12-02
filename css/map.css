@@ -3076,12 +3076,16 @@ body.is-mobile-touch .hud-3d-sim-inspector .sim-action-btn {
   overscroll-behavior: contain;
 }
 
-body.is-mobile-touch .hud-3d-popover-panel.is-floating {
-  width: min(296px, calc(100vw - 16px));
-  max-width: calc(100vw - 16px);
-  padding: 9px 10px;
-  gap: 7px;
-  border-radius: 12px;
+body.is-mobile-touch .hud-3d-popover-panel.is-floating,
+.hud-3d-popover-panel.is-mobile-modal {
+  width: min(380px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  padding: 12px 14px;
+  gap: 8px;
+  border-radius: 16px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 body.is-mobile-touch .hud-3d-popover-panel.is-floating .hud-3d-btn {

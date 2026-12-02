@@ -69,6 +69,19 @@ export class WorkspaceController {
       this.syncAvatarGroupUI(Boolean(active));
     });
 
+    eventBus.on('ui:close-mobile-dropdowns', () => {
+      this.close3dPopovers();
+    });
+
+    if (typeof document !== 'undefined') {
+      document.querySelectorAll('.hud-3d-popover-panel [data-mobile-dd-close]')?.forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.close3dPopovers();
+        });
+      });
+    }
+
     const initialMode = stateManager.getWorkspaceMode();
     this._applyWorkspaceEffects(initialMode, { open3D: false, silent: true });
     this.syncSessionGuardBanner();
@@ -81,10 +94,31 @@ export class WorkspaceController {
    */
   position3dPopover(entry) {
     if (!entry?.trigger || !entry?.panel || typeof window === 'undefined') return;
-    const rect = entry.trigger.getBoundingClientRect?.();
-    if (!rect) return;
     const vw = window.innerWidth || 1024;
     const vh = window.innerHeight || 768;
+    const isMobileModal = vw <= 1024 || Boolean(document.body?.classList?.contains('is-mobile-touch'));
+
+    if (isMobileModal) {
+      const modalW = Math.min(380, Math.max(240, vw - 24));
+      const maxHeight = Math.max(180, Math.floor(vh - 28));
+      entry.panel.classList.add('is-mobile-modal');
+      entry.panel.style.position = 'fixed';
+      entry.panel.style.top = '50%';
+      entry.panel.style.left = '50%';
+      entry.panel.style.right = 'auto';
+      entry.panel.style.bottom = 'auto';
+      entry.panel.style.transform = 'translate(-50%, -50%)';
+      entry.panel.style.width = `${modalW}px`;
+      entry.panel.style.maxHeight = `${maxHeight}px`;
+      entry.panel.style.zIndex = '1100';
+      document.getElementById('mobile-dropdown-backdrop')?.classList?.add('active');
+      return;
+    }
+
+    entry.panel.classList.remove('is-mobile-modal');
+    entry.panel.style.width = '';
+    const rect = entry.trigger.getBoundingClientRect?.();
+    if (!rect) return;
     if (rect.right < 4 || rect.left > vw - 4) {
       this.close3dPopovers();
       return;
@@ -141,13 +175,14 @@ export class WorkspaceController {
       entry.wrap?.classList?.remove('open');
       entry.trigger?.setAttribute?.('aria-expanded', 'false');
       if (entry.panel) {
-        entry.panel.classList?.remove('open', 'is-floating');
+        entry.panel.classList?.remove('open', 'is-floating', 'is-mobile-modal');
         entry.panel.style.position = '';
         entry.panel.style.top = '';
         entry.panel.style.left = '';
         entry.panel.style.right = '';
         entry.panel.style.bottom = '';
         entry.panel.style.transform = '';
+        entry.panel.style.width = '';
         entry.panel.style.maxHeight = '';
         entry.panel.style.zIndex = '';
         if (entry.wrap && entry.panel.parentElement !== entry.wrap) {
@@ -160,6 +195,9 @@ export class WorkspaceController {
       w.classList.remove('open');
       w.querySelector('.hud-3d-pop-trigger')?.setAttribute?.('aria-expanded', 'false');
     });
+    if (!document.body?.classList?.contains('mobile-dropdown-open')) {
+      document.getElementById('mobile-dropdown-backdrop')?.classList?.remove('active');
+    }
   }
 
   /**

@@ -132,6 +132,7 @@ export class Toolbar {
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         this.closeNavbarDropdowns();
+        eventBus.emit('ui:close-mobile-dropdowns');
         if (document.body.classList.contains('workspace-fullscreen') && !document.fullscreenElement) {
           this.setWorkspaceFullscreen(false);
         }
@@ -146,6 +147,7 @@ export class Toolbar {
       if (willOpen && this.navbarMenuWrapper) {
         this.navbarMenuWrapper.classList.add('open');
         this.btnNavbarMenu?.setAttribute('aria-expanded', 'true');
+        this._syncMobileDropdownBackdrop();
       }
     });
 
@@ -163,6 +165,7 @@ export class Toolbar {
       if (willOpen && this.navbarViewFilterWrapper) {
         this.navbarViewFilterWrapper.classList.add('open');
         this.btnNavbarViewFilter?.setAttribute('aria-expanded', 'true');
+        this._syncMobileDropdownBackdrop();
       }
     });
 
@@ -192,11 +195,28 @@ export class Toolbar {
       if (willOpen && this.navbarSettingsWrapper) {
         this.navbarSettingsWrapper.classList.add('open');
         this.btnNavbarSettings?.setAttribute('aria-expanded', 'true');
+        this._syncMobileDropdownBackdrop();
       }
     });
 
     this.navbarSettingsWrapper?.addEventListener('click', (e) => {
       e.stopPropagation();
+    });
+
+    // Mobile floating modal close buttons & backdrop tap-to-dismiss
+    document.querySelectorAll('.navbar-dropdown-panel [data-mobile-dd-close]')?.forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.closeNavbarDropdowns();
+      });
+    });
+    document.getElementById('mobile-dropdown-backdrop')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.closeNavbarDropdowns();
+      eventBus.emit('ui:close-mobile-dropdowns');
+    });
+    eventBus.on('ui:close-mobile-dropdowns', () => {
+      this.closeNavbarDropdowns();
     });
 
     this.setupGeneralSettings();
@@ -382,10 +402,26 @@ export class Toolbar {
     return show;
   }
 
+  _syncMobileDropdownBackdrop() {
+    const anyOpen = Boolean(
+      this.navbarMenuWrapper?.classList?.contains('open') ||
+      this.navbarViewFilterWrapper?.classList?.contains('open') ||
+      this.navbarSearchWrapper?.classList?.contains('open') ||
+      this.navbarSettingsWrapper?.classList?.contains('open')
+    );
+    document.body?.classList?.toggle('mobile-dropdown-open', anyOpen);
+    const backdrop = document.getElementById('mobile-dropdown-backdrop');
+    if (backdrop) {
+      const has3dPopover = Boolean(document.querySelector?.('.hud-3d-popover-panel.is-mobile-modal.open'));
+      backdrop.classList.toggle('active', anyOpen || has3dPopover);
+    }
+  }
+
   openSearchDropdown() {
     if (!this.navbarSearchWrapper) return;
     this.navbarSearchWrapper.classList.add('open');
     this.btnToggleSearch?.setAttribute('aria-expanded', 'true');
+    this._syncMobileDropdownBackdrop();
     setTimeout(() => {
       this.globalSearchInput?.focus();
       eventBus.emit('search:opened');
@@ -401,6 +437,7 @@ export class Toolbar {
     this.btnToggleSearch?.setAttribute('aria-expanded', 'false');
     this.navbarSettingsWrapper?.classList.remove('open');
     this.btnNavbarSettings?.setAttribute('aria-expanded', 'false');
+    this._syncMobileDropdownBackdrop();
   }
 
   initTheme() {
