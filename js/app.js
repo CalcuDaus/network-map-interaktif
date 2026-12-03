@@ -608,19 +608,28 @@ class NetMapApp {
     const toolbar = document.getElementById('app-toolbar');
     if (!toolbar) return;
 
-    const stages = [
+    const isCoarsePointer = typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+    const isMobileViewport = typeof window !== 'undefined' && (window.innerWidth || 0) <= 1024;
+    const isMobileHorizontalScroll =
+      Boolean(document.body?.classList?.contains('is-mobile-touch')) ||
+      isCoarsePointer ||
+      isMobileViewport;
+
+    const compactStages = [
       'tb-compact-brand',
       'tb-compact-zoom',
       'tb-compact-modes',
       'tb-compact-view',
       'tb-compact-extras',
-      'tb-compact-auth',
-      'tb-wrap'
+      'tb-compact-auth'
     ];
-    toolbar.classList.remove(...stages);
+    const allStages = [...compactStages, 'tb-wrap'];
+    toolbar.classList.remove(...allStages);
 
     const available = toolbar.clientWidth;
     if (!available) return;
+
+    const stagesToApply = isMobileHorizontalScroll ? compactStages : allStages;
 
     const rightEdgeBtn =
       document.getElementById('btn-toggle-fullscreen') ||
@@ -631,7 +640,7 @@ class NetMapApp {
       return false;
     };
 
-    for (const cls of stages) {
+    for (const cls of stagesToApply) {
       if (!isOverflowing()) break;
       toolbar.classList.add(cls);
     }

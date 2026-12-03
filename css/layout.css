@@ -19,6 +19,7 @@
 #app-toolbar {
   height: var(--header-height);
   min-height: var(--header-height);
+  flex-shrink: 0;
   background-color: var(--bg-secondary);
   border-bottom: 1px solid var(--border-color);
   display: flex;
@@ -1877,16 +1878,36 @@ body.is-mobile-touch .navbar-dropdown.open .navbar-search-panel #search-suggesti
   }
 }
 
-@media (max-width: 900px) {
-  #app-toolbar {
-    height: auto;
+@media (max-width: 1024px) {
+  #app-toolbar,
+  #app-toolbar.tb-wrap,
+  body.workspace-fullscreen.is-mobile-touch #app-toolbar,
+  body.workspace-fullscreen.is-mobile-touch #app-toolbar.tb-wrap {
+    height: var(--header-height);
     min-height: var(--header-height);
-    flex-wrap: wrap;
-    padding: 6px 8px;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    touch-action: pan-x;
+    padding: 0 8px;
     gap: 6px;
   }
 
+  #app-toolbar .toolbar-section {
+    flex-shrink: 0;
+  }
+
+  #app-toolbar .toolbar-section:last-child {
+    padding-right: 8px;
+  }
+}
+
+@media (max-width: 900px) {
   #workspace {
+    flex: 1 1 auto;
     height: auto;
     min-height: 0;
   }
@@ -1921,6 +1942,31 @@ body.is-mobile-touch .navbar-dropdown.open .navbar-search-panel #search-suggesti
 body.is-mobile-touch {
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+body.is-mobile-touch #app-toolbar,
+body.is-mobile-touch #app-toolbar.tb-wrap,
+body.workspace-fullscreen.is-mobile-touch #app-toolbar,
+body.workspace-fullscreen.is-mobile-touch #app-toolbar.tb-wrap {
+  height: var(--header-height);
+  min-height: var(--header-height);
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  touch-action: pan-x;
+  padding: 0 8px;
+  gap: 6px;
+}
+
+body.is-mobile-touch #app-toolbar .toolbar-section {
+  flex-shrink: 0;
+}
+
+body.is-mobile-touch #app-toolbar .toolbar-section:last-child {
+  padding-right: 8px;
 }
 
 body.is-mobile-touch #hud-3d-controls,
@@ -1974,22 +2020,6 @@ body.is-mobile-touch #mobile-fs-dock {
 }
 
 @media (max-width: 680px) {
-  #app-toolbar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-    height: var(--header-height);
-  }
-
-  #app-toolbar::-webkit-scrollbar {
-    display: none;
-  }
-
-  #app-toolbar .toolbar-section {
-    flex-shrink: 0;
-  }
-
   body.is-mobile-touch:not(.workspace-fullscreen) #app-status-bar {
     display: none;
   }

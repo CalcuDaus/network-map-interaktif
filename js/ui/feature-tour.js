@@ -19,6 +19,9 @@ function getVisibleTargetRect(selectors = []) {
     if (style && (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0)) {
       continue;
     }
+    if (el.closest?.('#app-toolbar')) {
+      el.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+    }
     const rect = el.getBoundingClientRect?.();
     if (rect && rect.width > 4 && rect.height > 4) {
       return { el, rect };
