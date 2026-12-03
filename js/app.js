@@ -507,7 +507,7 @@ class NetMapApp {
       this.onboardingModal?.showShortcuts?.();
     });
 
-    // Quick-toggle triggers & 4-tier quality selector inside 'Tampilan 3D' popover
+    // Quick-toggle triggers & 4-tier quality selector + Ultra Day/Night inside 'Tampilan 3D' popover
     const QUALITY_TIERS = ['lite', 'standard', 'high', 'ultra'];
     const QUALITY_LABELS = {
       lite: 'Hemat HP',
@@ -515,33 +515,96 @@ class NetMapApp {
       high: 'Tinggi',
       ultra: 'Ultra Tinggi'
     };
+    const QUALITY_SHORT_LABELS = {
+      lite: 'Hemat',
+      standard: 'Standar',
+      high: 'Tinggi',
+      ultra: 'Ultra'
+    };
     const QUALITY_DESC_FALLBACK = {
       lite: 'Hemat GPU & baterai: tanpa bayangan, DPR 1.0x, tekstur ringan',
       standard: 'Seimbang: bayangan 1024px, DPR 1.5x, tekstur 4x',
       high: 'Shadow halus 2048px, ACES Tone Mapping, Refleksi PBR, Tekstur 8x',
-      ultra: 'Rata Kanan: Shadow 4096px, Full Tekstur 16x, PBR IBL Penuh, Jarak Detail Maks'
+      ultra: 'Rata Kanan: Shadow 4096px, Tekstur PBR Detail, Perbukitan, Awan, Matahari & Mode Malam'
     };
-    const syncQuickQualityUi = (overrideQuality = null) => {
+    const applyBadgeToneClass = (el, q, isNight) => {
+      if (!el) return;
+      el.classList.remove('is-lite', 'is-standard', 'is-high', 'is-ultra', 'is-ultra-night');
+      el.classList.add(q === 'ultra' && isNight ? 'is-ultra-night' : `is-${q}`);
+    };
+    const syncQuickQualityUi = (overrideQuality = null, overrideTime = null) => {
       const q = overrideQuality || this.map3DEngine?.getGraphicsQuality?.() || 'standard';
+      const timeOfDay = overrideTime || this.map3DEngine?.getUltraTimeOfDay?.() || 'day';
+      const isUltra = q === 'ultra';
+      const isNightActive = isUltra && timeOfDay === 'night';
+
       const label = QUALITY_LABELS[q] || 'Standar';
+      const shortLabel = QUALITY_SHORT_LABELS[q] || 'Standar';
+      const fullModeBadgeText = isNightActive ? `${shortLabel} · Malam` : shortLabel;
+
       const quickBtn = document.getElementById('btn-3d-quality-quick');
       const quickLbl = quickBtn?.querySelector?.('span');
-      if (quickLbl) quickLbl.textContent = `Kualitas: ${label}`;
+      if (quickLbl) quickLbl.textContent = isNightActive ? 'Kualitas: Ultra (Malam)' : `Kualitas: ${label}`;
       if (quickBtn) {
         quickBtn.classList.toggle('active', q === 'high' || q === 'ultra');
       }
+
+      // Live active quality badge on the 'Tampilan 3D' toolbar button
+      const toolbarBadge = document.getElementById('hud-3d-active-quality-badge');
+      if (toolbarBadge) {
+        toolbarBadge.textContent = fullModeBadgeText;
+        applyBadgeToneClass(toolbarBadge, q, isNightActive);
+      }
+
+      // Active quality indicator pill right above the 4 preset buttons
+      const activePill = document.getElementById('hud-3d-quality-active-pill');
+      if (activePill) {
+        activePill.textContent = `Aktif: ${fullModeBadgeText}`;
+        applyBadgeToneClass(activePill, q, isNightActive);
+      }
+
+      // Highlight the exact active preset button (use getAttribute to avoid dataset hyphen-digit bug!)
       document.querySelectorAll('#hud-3d-quality-pills [data-quality-3d]').forEach((pill) => {
-        const isSel = pill.dataset.quality3d === q;
+        const pillTier = pill.getAttribute('data-quality-3d');
+        const isSel = pillTier === q;
         pill.classList.toggle('active', isSel);
+        pill.classList.toggle('is-night-active', isSel && isNightActive);
         pill.setAttribute('aria-checked', String(isSel));
       });
+
       const descEl = document.getElementById('hud-3d-quality-desc');
       if (descEl) {
         const profileDesc = this.map3DEngine?.getGraphicsQualityProfile?.(q)?.desc || QUALITY_DESC_FALLBACK[q] || '';
         descEl.textContent = profileDesc;
       }
+
+      // Ultra-only Day / Night selector state
+      const timeSection = document.getElementById('hud-3d-ultra-time-section');
+      const timeTag = document.getElementById('hud-3d-ultra-time-tag');
+      const timeHint = document.getElementById('hud-3d-ultra-time-hint');
+      if (timeSection) timeSection.classList.toggle('is-locked', !isUltra);
+      if (timeTag) {
+        timeTag.textContent = isUltra ? (isNightActive ? 'Aktif: Malam' : 'Aktif: Siang') : 'Khusus Ultra';
+        timeTag.classList.toggle('is-unlocked', isUltra);
+        timeTag.classList.toggle('is-night', isNightActive);
+      }
+      document.querySelectorAll('#hud-3d-ultra-time-pills [data-ultra-time]').forEach((btn) => {
+        const mode = btn.getAttribute('data-ultra-time');
+        const isActiveTime = isUltra ? (mode === timeOfDay) : (mode === 'day');
+        btn.disabled = !isUltra;
+        btn.classList.toggle('active', isActiveTime && isUltra);
+        btn.setAttribute('aria-checked', String(isActiveTime && isUltra));
+      });
+      if (timeHint) {
+        timeHint.textContent = !isUltra
+          ? 'Aktifkan preset Ultra untuk membuka Mode Malam.'
+          : (isNightActive
+            ? 'Malam Ultra: Langit berbintang, cahaya bulan, lampu kampus & jendela menyala.'
+            : 'Siang Ultra: Matahari cerah, awan bergerak & lanskap perbukitan sekitar.');
+      }
+
       const badge3d = document.getElementById('badge-menu-3d-quality');
-      if (badge3d) badge3d.textContent = label;
+      if (badge3d) badge3d.textContent = isNightActive ? 'Ultra · Malam' : label;
     };
     this._sync3dQualityUi = syncQuickQualityUi;
     syncQuickQualityUi();
@@ -562,12 +625,22 @@ class NetMapApp {
     document.querySelectorAll('#hud-3d-quality-pills [data-quality-3d]').forEach((pill) => {
       pill.addEventListener('click', () => {
         if (!this.map3DEngine) return;
-        const targetQ = pill.dataset.quality3d || 'standard';
+        const targetQ = pill.getAttribute('data-quality-3d') || 'standard';
         this.map3DEngine.setGraphicsQuality?.(targetQ);
         syncQuickQualityUi(targetQ);
       });
     });
+    document.querySelectorAll('#hud-3d-ultra-time-pills [data-ultra-time]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.map3DEngine) return;
+        if (this.map3DEngine.getGraphicsQuality?.() !== 'ultra') return;
+        const targetTime = btn.getAttribute('data-ultra-time') === 'night' ? 'night' : 'day';
+        this.map3DEngine.setUltraTimeOfDay?.(targetTime);
+        syncQuickQualityUi('ultra', targetTime);
+      });
+    });
     eventBus.on('map3d:quality-changed', (payload) => syncQuickQualityUi(payload?.quality));
+    eventBus.on('map3d:time-of-day-changed', (payload) => syncQuickQualityUi(payload?.quality, payload?.timeOfDay));
 
     eventBus.on('ui:open-sandbox-fork', openForkDialog);
     eventBus.on('auth:changed', () => {

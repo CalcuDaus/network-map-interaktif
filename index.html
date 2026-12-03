@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="css/main.css?v=20261123-buildiso-v36">
   <link rel="stylesheet" href="css/layout.css?v=20261203-mob-nav-scroll">
   <link rel="stylesheet" href="css/components.css?v=20261203-custom-confirm">
-  <link rel="stylesheet" href="css/map.css?v=20261203-topo-zoom">
+  <link rel="stylesheet" href="css/map.css?v=20261203-ultra-env">
   <link rel="stylesheet" href="css/topology.css?v=20261203-topo-zoom">
 
   <!-- Vendor Libraries (Offline-First with CDN fallback) -->
@@ -868,6 +868,8 @@
               aria-haspopup="true" title="Pengaturan Skala, Label &amp; Tampilan 3D">
               <i data-lucide="sliders-horizontal" style="width: 13px; height: 13px;"></i>
               <span>Tampilan 3D</span>
+              <span id="hud-3d-active-quality-badge" class="hud-3d-q-badge is-standard"
+                title="Mode kualitas grafis 3D aktif">Standar</span>
               <i data-lucide="chevron-down" style="width: 11px; height: 11px; opacity: 0.75;"></i>
             </button>
             <div id="hud-3d-popover-display" class="hud-3d-popover-panel" role="menu">
@@ -925,18 +927,47 @@
                   <span>Kualitas: Standar</span>
                 </button>
               </div>
-              <div class="hud-3d-pop-title" style="margin-top:4px;">Preset Kualitas Grafis</div>
+              <div class="hud-3d-pop-title-row" style="margin-top:4px;">
+                <span class="hud-3d-pop-title" style="margin:0;">Preset Kualitas Grafis</span>
+                <span id="hud-3d-quality-active-pill" class="hud-3d-q-badge is-standard">Aktif: Standar</span>
+              </div>
               <div id="hud-3d-quality-pills" class="hud-3d-quality-pills" role="radiogroup" aria-label="Pilih Kualitas Grafis 3D">
-                <button type="button" class="hud-3d-q-pill hud-3d-pop-keep-open" data-quality-3d="lite"
-                  title="Hemat GPU &amp; baterai HP: tanpa bayangan, DPR 1.0x">Hemat</button>
-                <button type="button" class="hud-3d-q-pill hud-3d-pop-keep-open active" data-quality-3d="standard"
-                  title="Seimbang: bayangan 1024px, DPR 1.5x, tekstur 4x">Standar</button>
+                <button type="button" class="hud-3d-q-pill hud-3d-pop-keep-open is-lite" data-quality-3d="lite"
+                  role="radio" aria-checked="false"
+                  title="Hemat GPU &amp; baterai HP: tanpa bayangan, DPR 1.0x"><span class="hud-3d-q-dot" aria-hidden="true"></span><span>Hemat</span></button>
+                <button type="button" class="hud-3d-q-pill hud-3d-pop-keep-open is-standard active" data-quality-3d="standard"
+                  role="radio" aria-checked="true"
+                  title="Seimbang: bayangan 1024px, DPR 1.5x, tekstur 4x"><span class="hud-3d-q-dot" aria-hidden="true"></span><span>Standar</span></button>
                 <button type="button" class="hud-3d-q-pill hud-3d-pop-keep-open is-high" data-quality-3d="high"
-                  title="Tinggi: bayangan halus 2048px, ACES tone mapping, refleksi PBR &amp; tekstur 8x">Tinggi</button>
+                  role="radio" aria-checked="false"
+                  title="Tinggi: bayangan halus 2048px, ACES tone mapping, refleksi PBR &amp; tekstur 8x"><span class="hud-3d-q-dot" aria-hidden="true"></span><span>Tinggi</span></button>
                 <button type="button" class="hud-3d-q-pill hud-3d-pop-keep-open is-ultra" data-quality-3d="ultra"
-                  title="Ultra Tinggi (Rata Kanan): Shadow 4096px, full tekstur 16x aniso, PBR IBL penuh &amp; detail maksimal">Ultra</button>
+                  role="radio" aria-checked="false"
+                  title="Ultra Tinggi (Rata Kanan): Shadow 4096px, tekstur PBR detail, perbukitan, awan, matahari &amp; mode malam"><span class="hud-3d-q-dot" aria-hidden="true"></span><span>Ultra</span></button>
               </div>
               <div id="hud-3d-quality-desc" class="hud-3d-quality-desc">Seimbang: bayangan 1024px, DPR 1.5x, tekstur 4x</div>
+              <div id="hud-3d-ultra-time-section" class="hud-3d-ultra-time-section is-locked">
+                <div class="hud-3d-pop-title-row">
+                  <span class="hud-3d-pop-title" style="margin:0;">Suasana Langit</span>
+                  <span id="hud-3d-ultra-time-tag" class="hud-3d-ultra-only-tag">Khusus Ultra</span>
+                </div>
+                <div id="hud-3d-ultra-time-pills" class="hud-3d-ultra-time-pills" role="radiogroup"
+                  aria-label="Pilih Suasana Siang atau Malam (Khusus Ultra)">
+                  <button type="button" class="hud-3d-time-pill hud-3d-pop-keep-open is-day active" data-ultra-time="day"
+                    role="radio" aria-checked="true"
+                    title="Mode Siang: Matahari cerah, awan bergerak &amp; perbukitan hijau">
+                    <i data-lucide="sun" style="width: 12px; height: 12px;"></i>
+                    <span>Siang</span>
+                  </button>
+                  <button type="button" class="hud-3d-time-pill hud-3d-pop-keep-open is-night" data-ultra-time="night"
+                    role="radio" aria-checked="false" disabled
+                    title="Mode Malam (Khusus Ultra): Langit berbintang, bulan, lampu kampus &amp; jendela menyala">
+                    <i data-lucide="moon" style="width: 12px; height: 12px;"></i>
+                    <span>Malam</span>
+                  </button>
+                </div>
+                <div id="hud-3d-ultra-time-hint" class="hud-3d-ultra-time-hint">Aktifkan preset Ultra untuk membuka Mode Malam.</div>
+              </div>
               <button id="btn-3d-device-models" class="hud-3d-btn hud-3d-btn-accent ws-network-only"
                 style="width:100%;justify-content:center;" title="Pasang Model 3D Kustom (.glb/.gltf) untuk Perangkat">
                 <i data-lucide="cpu" style="width: 13px; height: 13px;"></i>
@@ -1368,7 +1399,7 @@
   <div id="mobile-dropdown-backdrop" class="mobile-dropdown-backdrop" aria-hidden="true"></div>
 
   <!-- Application Bootstrap (Bundled for file:// and http:// compatibility) -->
-  <script src="js/bundle.js?v=20261203-custom-confirm"></script>
+  <script src="js/bundle.js?v=20261203-ultra-env"></script>
 </body>
 
 </html>

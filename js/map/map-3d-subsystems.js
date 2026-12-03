@@ -19,6 +19,7 @@ import { stateManager } from '../core/state-manager.js';
 import { DEVICE_CATEGORIES, DEVICE_STATUSES } from '../devices/device-library.js';
 import { getDefaultSpatial3d, getDefaultDevicePorts } from '../devices/device-schema.js';
 import { CABLE_CATEGORIES } from '../connections/cable-library.js';
+import { createUltraDetailTextureSet, buildUltraEnvironmentRig } from './map-3d-ultra-env.js';
 import {
   createDevice3DMesh,
   create3DLabelSprite,
@@ -2807,7 +2808,7 @@ class Map3DSubsystemsMixin {
         key: 'ultra',
         label: 'Ultra Tinggi',
         shortLabel: 'Ultra',
-        desc: 'Rata Kanan: Shadow 4096px • Full Tekstur 16x • PBR IBL Penuh • Jarak Detail Maks',
+        desc: 'Rata Kanan: Shadow 4096px • Tekstur PBR Detail • Perbukitan, Awan, Matahari & Mode Malam',
         maxDpr: 3.0,
         shadows: true,
         shadowMapSize: 4096,
@@ -2820,102 +2821,247 @@ class Map3DSubsystemsMixin {
         toneMapping: 'aces',
         exposure: 1.12,
         useEnvMap: true,
-        envMapIntensity: 1.05,
+        envMapIntensity: 1.08,
         sunColor: 0xfff1d6,
         sunIntensity: 1.68,
         hemiIntensity: 1.08,
         fillIntensity: 0.54,
         rimIntensity: 0.28,
-        normalBoost: 1.18,
+        normalBoost: 1.32,
         groundMicroDetail: true,
+        ultraEnvironment: true,
         disableDrs: true
       }
     };
     return profiles[key];
   }
-  _ensureCampusEnvMap() {
-    if (this._campusEnvMap) return this._campusEnvMap;
+  _ensureCampusEnvMap(isNight = false) {
+    const cacheKey = isNight ? '_campusEnvMapNight' : '_campusEnvMap';
+    const rtKey = isNight ? '_campusEnvRenderTargetNight' : '_campusEnvRenderTarget';
+    if (this[cacheKey]) return this[cacheKey];
     if (!this.renderer || typeof THREE.PMREMGenerator !== 'function') return null;
     if (typeof this.renderer.getContext !== 'function') return null;
     try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       pmrem.compileEquirectangularShader?.();
       const envScene = new THREE.Scene();
-      envScene.background = new THREE.Color(0xc8e3f8);
-      // Sky zenith & warm sun studio panels + green ground bounce for rich outdoor architectural PBR reflections
+      envScene.background = new THREE.Color(isNight ? 0x09152b : 0xc8e3f8);
       const skyDome = new THREE.Mesh(
         new THREE.SphereGeometry(24, 16, 12),
-        new THREE.MeshBasicMaterial({ color: 0x93c5fd, side: THREE.BackSide })
+        new THREE.MeshBasicMaterial({ color: isNight ? 0x102347 : 0x93c5fd, side: THREE.BackSide })
       );
       envScene.add(skyDome);
       const groundBounce = new THREE.Mesh(
         new THREE.PlaneGeometry(48, 48),
-        new THREE.MeshBasicMaterial({ color: 0x4b6b38, side: THREE.DoubleSide })
+        new THREE.MeshBasicMaterial({ color: isNight ? 0x0f1a2a : 0x4b6b38, side: THREE.DoubleSide })
       );
       groundBounce.rotation.x = -Math.PI / 2;
       groundBounce.position.y = -4;
       envScene.add(groundBounce);
-      const sunDisc = new THREE.Mesh(
-        new THREE.SphereGeometry(3.2, 12, 12),
-        new THREE.MeshBasicMaterial({ color: 0xfff7dc })
+      const celestialDisc = new THREE.Mesh(
+        new THREE.SphereGeometry(isNight ? 2.6 : 3.2, 12, 12),
+        new THREE.MeshBasicMaterial({ color: isNight ? 0xdbeafe : 0xfff7dc })
       );
-      sunDisc.position.set(12, 14, 10);
-      envScene.add(sunDisc);
+      celestialDisc.position.set(isNight ? -12 : 12, 14, isNight ? -10 : 10);
+      envScene.add(celestialDisc);
       const cloudPanelA = new THREE.Mesh(
         new THREE.PlaneGeometry(14, 6),
-        new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
+        new THREE.MeshBasicMaterial({ color: isNight ? 0x1e3a5f : 0xffffff, side: THREE.DoubleSide })
       );
       cloudPanelA.position.set(-11, 10, -8);
       cloudPanelA.lookAt(0, 0, 0);
       envScene.add(cloudPanelA);
       const cloudPanelB = new THREE.Mesh(
         new THREE.PlaneGeometry(12, 5),
-        new THREE.MeshBasicMaterial({ color: 0xe0f2fe, side: THREE.DoubleSide })
+        new THREE.MeshBasicMaterial({ color: isNight ? 0x3b82f6 : 0xe0f2fe, side: THREE.DoubleSide })
       );
       cloudPanelB.position.set(0, 12, -14);
       cloudPanelB.lookAt(0, 0, 0);
       envScene.add(cloudPanelB);
 
       const rt = pmrem.fromScene(envScene, 0.04);
-      this._campusEnvRenderTarget = rt;
-      this._campusEnvMap = rt.texture;
+      this[rtKey] = rt;
+      this[cacheKey] = rt.texture;
       pmrem.dispose();
       skyDome.geometry.dispose(); skyDome.material.dispose();
       groundBounce.geometry.dispose(); groundBounce.material.dispose();
-      sunDisc.geometry.dispose(); sunDisc.material.dispose();
+      celestialDisc.geometry.dispose(); celestialDisc.material.dispose();
       cloudPanelA.geometry.dispose(); cloudPanelA.material.dispose();
       cloudPanelB.geometry.dispose(); cloudPanelB.material.dispose();
-      return this._campusEnvMap;
+      return this[cacheKey];
     } catch {
       return null;
     }
   }
+  _getUltraDetailTextures() {
+    if (!this._ultraDetailTextures) {
+      this._ultraDetailTextures = createUltraDetailTextureSet();
+    }
+    return this._ultraDetailTextures;
+  }
   _getGroundMicroBumpTexture() {
-    if (this._groundMicroBumpTex) return this._groundMicroBumpTex;
-    if (typeof document === 'undefined' || !document.createElement) return null;
+    return this._getUltraDetailTextures()?.groundBump || null;
+  }
+  getUltraTimeOfDay() {
+    return this.ultraTimeOfDay === 'night' ? 'night' : 'day';
+  }
+  isUltraNightActive() {
+    return this.graphicsQuality === 'ultra' && this.getUltraTimeOfDay() === 'night';
+  }
+  setUltraTimeOfDay(mode = 'day') {
+    const normalized = mode === 'night' ? 'night' : 'day';
+    this.ultraTimeOfDay = normalized;
     try {
-      const c = document.createElement('canvas');
-      const ctx = c.getContext?.('2d');
-      if (!ctx) return null;
-      c.width = 128;
-      c.height = 128;
-      ctx.fillStyle = '#808080';
-      ctx.fillRect(0, 0, 128, 128);
-      let s = 918273;
-      const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
-      for (let i = 0; i < 1600; i++) {
-        const v = 92 + Math.floor(rnd() * 72);
-        ctx.fillStyle = `rgb(${v},${v},${v})`;
-        ctx.fillRect(rnd() * 128, rnd() * 128, 1 + rnd() * 2.5, 1 + rnd() * 2.5);
+      typeof localStorage !== 'undefined' && localStorage.setItem('netmap_3d_ultra_time_v1', normalized);
+    } catch { /* ignore storage errors */ }
+    if (this.graphicsQuality === 'ultra') {
+      this.applyGraphicsQuality();
+    }
+    eventBus.emit('map3d:time-of-day-changed', {
+      timeOfDay: normalized,
+      effectiveNight: this.isUltraNightActive(),
+      quality: this.getGraphicsQuality()
+    });
+    return normalized;
+  }
+  _applyUltraNightBuildingEmissive(isNight = false) {
+    const groups = [this.roomsGroup, this.objects3dGroup, this.devicesGroup];
+    const windowRe = /kaca|jendela|window|glass|lampu|lamp|screen|layar|led|sign/i;
+    groups.forEach((grp) => {
+      if (!grp) return;
+      grp.traverse?.((obj) => {
+        if (!obj || (!obj.isMesh && !obj.isInstancedMesh)) return;
+        const nameHint = `${obj.name || ''} ${obj.parent?.name || ''}`;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((mat) => {
+          if (!mat || !mat.emissive || typeof mat.emissive.setHex !== 'function') return;
+          if (!mat.userData) mat.userData = {};
+          const matHint = `${mat.name || ''} ${nameHint}`;
+          const isGlassWindow = windowRe.test(matHint) || (mat.transparent && (Number(mat.opacity) || 1) < 0.72 && (Number(mat.opacity) || 1) > 0.15);
+          if (isNight && isGlassWindow && grp === this.roomsGroup) {
+            if (!mat.userData._ultraNightSaved) {
+              mat.userData._ultraNightSaved = {
+                hex: mat.emissive.getHex(),
+                intensity: mat.emissiveIntensity ?? 0
+              };
+            }
+            mat.emissive.setHex(0xffc978);
+            mat.emissiveIntensity = Math.max(0.55, mat.userData._ultraNightSaved.intensity || 0);
+            mat.needsUpdate = true;
+          } else if (!isNight && mat.userData._ultraNightSaved) {
+            mat.emissive.setHex(mat.userData._ultraNightSaved.hex);
+            mat.emissiveIntensity = mat.userData._ultraNightSaved.intensity;
+            delete mat.userData._ultraNightSaved;
+            mat.needsUpdate = true;
+          }
+        });
+      });
+    });
+  }
+  _syncUltraEnvironment(profile = this.getGraphicsQualityProfile()) {
+    if (!this.scene) return;
+    const isUltra = profile?.key === 'ultra' && Boolean(profile?.ultraEnvironment);
+    const isNight = isUltra && this.isUltraNightActive();
+
+    if (!isUltra) {
+      if (this._ultraEnvRig?.root) {
+        this._ultraEnvRig.root.visible = false;
       }
-      const tex = new THREE.CanvasTexture(c);
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(42, 42);
-      this._groundMicroBumpTex = tex;
-      return tex;
-    } catch {
-      return null;
+      this._applyUltraNightBuildingEmissive(false);
+      if (this.dirLight) {
+        this.dirLight.position.set(115, 200, 125);
+      }
+      if (this.hemiLight) {
+        this.hemiLight.color?.setHex?.(0xfffbeb);
+        this.hemiLight.groundColor?.setHex?.(0x334155);
+      }
+      if (this.fillLight) {
+        this.fillLight.color?.setHex?.(0xbae6fd);
+      }
+      if (this.rimLight) {
+        this.rimLight.color?.setHex?.(0xfde68a);
+      }
+      this.applyThemeColors?.();
+      return;
+    }
+
+    const { worldW, worldD } = this.getWorldDimensions ? this.getWorldDimensions() : { worldW: 170, worldD: 140 };
+    const needsRebuild = !this._ultraEnvRig
+      || Math.abs((this._ultraEnvRig.worldW || 0) - worldW) > 1
+      || Math.abs((this._ultraEnvRig.worldD || 0) - worldD) > 1;
+
+    if (needsRebuild) {
+      if (this._ultraEnvRig) {
+        this.scene.remove(this._ultraEnvRig.root);
+        this._ultraEnvRig.dispose?.();
+        this._ultraEnvRig = null;
+      }
+      const ultraTex = this._getUltraDetailTextures();
+      this._ultraEnvRig = buildUltraEnvironmentRig({
+        worldW,
+        worldD,
+        timeOfDay: isNight ? 'night' : 'day',
+        bumpMap: ultraTex?.groundBump || null
+      });
+      this.scene.add(this._ultraEnvRig.root);
+    }
+
+    this._ultraEnvRig.root.visible = true;
+    this._ultraEnvRig.applyTimeOfDay(isNight ? 'night' : 'day');
+    this._applyUltraNightBuildingEmissive(isNight);
+
+    if (isNight) {
+      this.scene.background = new THREE.Color(0x071022);
+      this.scene.fog = new THREE.FogExp2(0x0a152b, 0.00072);
+      if (this.dirLight) {
+        this.dirLight.position.set(-120, 185, -135);
+        this.dirLight.color?.setHex?.(0x93c5fd);
+        this.dirLight.intensity = 0.82;
+      }
+      if (this.hemiLight) {
+        this.hemiLight.color?.setHex?.(0x284b82);
+        this.hemiLight.groundColor?.setHex?.(0x0e182b);
+        this.hemiLight.intensity = 0.54;
+      }
+      if (this.fillLight) {
+        this.fillLight.visible = true;
+        this.fillLight.color?.setHex?.(0x3b82f6);
+        this.fillLight.intensity = 0.30;
+      }
+      if (this.rimLight) {
+        this.rimLight.visible = true;
+        this.rimLight.color?.setHex?.(0x818cf8);
+        this.rimLight.intensity = 0.36;
+      }
+      if (this.renderer && 'toneMappingExposure' in this.renderer) {
+        this.renderer.toneMappingExposure = 1.06;
+      }
+    } else {
+      this.scene.background = new THREE.Color(0x9fd0f8);
+      this.scene.fog = new THREE.FogExp2(0xd5eafc, 0.00054);
+      if (this.dirLight) {
+        this.dirLight.position.set(115, 200, 125);
+        this.dirLight.color?.setHex?.(profile.sunColor);
+        this.dirLight.intensity = profile.sunIntensity;
+      }
+      if (this.hemiLight) {
+        this.hemiLight.color?.setHex?.(0xfffbeb);
+        this.hemiLight.groundColor?.setHex?.(0x3a4d34);
+        this.hemiLight.intensity = profile.hemiIntensity;
+      }
+      if (this.fillLight) {
+        this.fillLight.visible = true;
+        this.fillLight.color?.setHex?.(0xbae6fd);
+        this.fillLight.intensity = profile.fillIntensity;
+      }
+      if (this.rimLight) {
+        this.rimLight.visible = true;
+        this.rimLight.color?.setHex?.(0xfde68a);
+        this.rimLight.intensity = profile.rimIntensity;
+      }
+      if (this.renderer && 'toneMappingExposure' in this.renderer) {
+        this.renderer.toneMappingExposure = profile.exposure;
+      }
     }
   }
   _applyMaterialAndTextureQuality(rootObj, profile = this.getGraphicsQualityProfile()) {
@@ -2946,17 +3092,57 @@ class Map3DSubsystemsMixin {
       }
 
       if (obj.parent === this.groundGroup && obj.material && !Array.isArray(obj.material)) {
-        const bump = profile.groundMicroDetail ? this._getGroundMicroBumpTexture() : null;
+        const ultraTex = profile.groundMicroDetail ? this._getUltraDetailTextures() : null;
+        const bump = ultraTex?.groundBump || null;
+        const rough = ultraTex?.groundRoughness || null;
         obj.material.bumpMap = bump;
-        obj.material.bumpScale = bump ? 0.045 : 0;
+        obj.material.bumpScale = bump ? 0.085 : 0;
+        obj.material.roughnessMap = rough;
         if (typeof obj.material.roughness === 'number') {
-          obj.material.roughness = profile.groundMicroDetail ? 0.86 : 0.92;
+          obj.material.roughness = profile.groundMicroDetail ? 0.90 : 0.92;
         }
         obj.material.needsUpdate = true;
       }
 
+      const ultraSurfaceBump = profile.groundMicroDetail ? this._getUltraDetailTextures()?.surfaceBump : null;
+      const isArchitecturalSurface = !isHelper
+        && obj.parent !== this.groundGroup
+        && rootObj !== this.devicesGroup
+        && rootObj !== this.cablesGroup
+        && !ud.deviceId
+        && !ud.cableId;
+      const isNightRoomMesh = this.isUltraNightActive?.() && Boolean(ud.roomId || rootObj === this.roomsGroup);
+      const windowRe = /kaca|jendela|window|glass|lampu|lamp/i;
+
       for (const mat of mats) {
         if (!mat) continue;
+        if (isArchitecturalSurface && (mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial)) {
+          if (!mat.userData) mat.userData = {};
+          const isGlass = Boolean(mat.transparent && (Number(mat.opacity) || 1) < 0.72);
+          if (ultraSurfaceBump && !isGlass && !mat.normalMap && (!mat.bumpMap || mat.userData._ultraMicroBump)) {
+            mat.bumpMap = ultraSurfaceBump;
+            mat.bumpScale = 0.032;
+            mat.userData._ultraMicroBump = true;
+            mat.userData._origBumpScale = 0.032;
+          } else if (!ultraSurfaceBump && mat.userData._ultraMicroBump) {
+            mat.bumpMap = null;
+            mat.bumpScale = 0;
+            delete mat.userData._ultraMicroBump;
+            delete mat.userData._origBumpScale;
+          }
+          if (isNightRoomMesh && mat.emissive && typeof mat.emissive.setHex === 'function') {
+            const matHint = `${mat.name || ''} ${obj.name || ''}`;
+            const isGlassWin = windowRe.test(matHint) || (isGlass && (Number(mat.opacity) || 1) > 0.15);
+            if (isGlassWin && !mat.userData._ultraNightSaved) {
+              mat.userData._ultraNightSaved = {
+                hex: mat.emissive.getHex(),
+                intensity: mat.emissiveIntensity ?? 0
+              };
+              mat.emissive.setHex(0xffc978);
+              mat.emissiveIntensity = Math.max(0.55, mat.userData._ultraNightSaved.intensity || 0);
+            }
+          }
+        }
         for (const slot of texSlots) {
           const tex = mat[slot];
           if (!tex) continue;
@@ -3104,13 +3290,14 @@ class Map3DSubsystemsMixin {
         this.rimLight.visible = false;
       }
 
-      // Procedural outdoor PBR PMREM environment reflections on High & Ultra
+      // Procedural outdoor PBR PMREM environment reflections on High & Ultra (separate Day/Night envMap)
+      const isUltraNight = profile.key === 'ultra' && this.isUltraNightActive();
       if (profile.useEnvMap) {
-        const envTex = this._ensureCampusEnvMap();
+        const envTex = this._ensureCampusEnvMap(isUltraNight);
         if (envTex) {
           this.scene.environment = envTex;
           if ('environmentIntensity' in this.scene) {
-            this.scene.environmentIntensity = profile.envMapIntensity;
+            this.scene.environmentIntensity = isUltraNight ? 0.72 : profile.envMapIntensity;
           }
         }
       } else {
@@ -3118,14 +3305,17 @@ class Map3DSubsystemsMixin {
       }
     }
 
-    // Apply micro-bump relief texture to campus ground on Ultra Tinggi
+    // Apply high-resolution micro-bump & micro-roughness detail textures to campus ground on Ultra Tinggi
     if (this.groundGroup?.children?.length > 0) {
       const groundMesh = this.groundGroup.children[0];
       if (groundMesh?.material) {
-        const bump = profile.groundMicroDetail ? this._getGroundMicroBumpTexture() : null;
+        const ultraTex = profile.groundMicroDetail ? this._getUltraDetailTextures() : null;
+        const bump = ultraTex?.groundBump || null;
+        const rough = ultraTex?.groundRoughness || null;
         groundMesh.material.bumpMap = bump;
-        groundMesh.material.bumpScale = bump ? 0.045 : 0;
-        groundMesh.material.roughness = profile.groundMicroDetail ? 0.86 : 0.92;
+        groundMesh.material.bumpScale = bump ? 0.085 : 0;
+        groundMesh.material.roughnessMap = rough;
+        groundMesh.material.roughness = profile.groundMicroDetail ? 0.90 : 0.92;
         groundMesh.material.needsUpdate = true;
       }
     }
@@ -3134,6 +3324,9 @@ class Map3DSubsystemsMixin {
     [this.groundGroup, this.roomsGroup, this.roadsGroup, this.objects3dGroup, this.devicesGroup, this.cablesGroup].forEach((grp) => {
       if (grp) this._applyMaterialAndTextureQuality(grp, profile);
     });
+
+    // Ultra-only distant hills, trees, village, atmospheric sky dome, sun/moon, clouds & night mode
+    this._syncUltraEnvironment(profile);
 
     // Sync Dynamic Resolution Scaler bounds so High/Ultra never get silently crushed by DRS
     if (this.drsController) {
@@ -3149,6 +3342,8 @@ class Map3DSubsystemsMixin {
     return {
       quality: profile.key,
       label: profile.label,
+      timeOfDay: this.getUltraTimeOfDay(),
+      effectiveNight: this.isUltraNightActive(),
       pixelRatio: targetRatio,
       shadows: profile.shadows,
       shadowMapSize: targetShadowSize,

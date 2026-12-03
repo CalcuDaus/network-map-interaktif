@@ -336,13 +336,18 @@ export class Map3DEngine {
     this._mobileLongPressOrigin = null;
     this.isPausedByModal = false;
     let savedQuality = null;
+    let savedUltraTime = null;
     try {
       savedQuality = typeof localStorage !== 'undefined' ? localStorage.getItem('netmap_3d_quality_v1') : null;
+      savedUltraTime = typeof localStorage !== 'undefined' ? localStorage.getItem('netmap_3d_ultra_time_v1') : null;
     } catch { /* ignore storage restrictions */ }
     const validQualities = ['lite', 'standard', 'high', 'ultra'];
     this.graphicsQuality = validQualities.includes(savedQuality)
       ? savedQuality
       : (isMobileTouchDevice() ? 'lite' : 'standard');
+    this.ultraTimeOfDay = savedUltraTime === 'night' ? 'night' : 'day';
+    this._ultraEnvRig = null;
+    this._lastUltraEnvTick = 0;
     this.dirLight = null;
     this.hemiLight = null;
     this.fillLight = null;
@@ -888,6 +893,16 @@ export class Map3DEngine {
         }
       }
 
+      const hasUltraEnv = Boolean(this.graphicsQuality === 'ultra' && this._ultraEnvRig?.root?.visible);
+      let ultraEnvTick = false;
+      if (hasUltraEnv) {
+        this._ultraEnvRig.updateFrame(dt, now * 0.001);
+        if (now - (this._lastUltraEnvTick || 0) >= 85) {
+          this._lastUltraEnvTick = now;
+          ultraEnvTick = true;
+        }
+      }
+
       const hasActivity = Boolean(
         hadCamAnim
         || cameraMoved
@@ -897,6 +912,7 @@ export class Map3DEngine {
         || hasPackets
         || this.activeCablePull
         || this.remoteAvatarMap.size > 0
+        || ultraEnvTick
         || (this._dirtyFramesRemaining || 0) > 0
       );
 
@@ -925,6 +941,14 @@ export class Map3DEngine {
 
   applyThemeColors() {
     if (!this.scene) return;
+    if (this.graphicsQuality === 'ultra' && this._ultraEnvRig?.root?.visible) {
+      const isNight = this.isUltraNightActive?.();
+      this.scene.background = new THREE.Color(isNight ? 0x071022 : 0x9fd0f8);
+      this.scene.fog = new THREE.FogExp2(isNight ? 0x0a152b : 0xd5eafc, isNight ? 0.00072 : 0.00054);
+      this.syncBuildingSignboards?.();
+      this.markSceneDirty?.(8);
+      return;
+    }
     const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
     const tokens = themeManager.getCurrentTokens(isDark ? 'dark' : 'light');
     const skyHex = tokens?.bgPrimary || (isDark ? '#0b1620' : '#e3edf0');
@@ -987,6 +1011,9 @@ export class Map3DEngine {
       this.groundGroup.add(plane);
       this._applyMaterialAndTextureQuality?.(this.groundGroup);
       this._configureCampusShadowFrustum?.();
+      if (this.graphicsQuality === 'ultra') {
+        this._syncUltraEnvironment?.();
+      }
       this.apply3dViewFilters?.();
     };
 
