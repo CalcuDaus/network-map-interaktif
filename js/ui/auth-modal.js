@@ -237,6 +237,7 @@ export class AuthModal {
       this.modalEl.style.display = 'none';
       this.modalEl.classList?.remove('is-keyboard-open');
     }
+    eventBus.emit('auth:modal-closed');
   }
 
   setStatus(message, tone = 'info') {
@@ -278,7 +279,6 @@ export class AuthModal {
   async render() {
     const isAuth = this.authManager.isAuthenticated();
     const user = this.authManager.getCurrentUser();
-    const mainOwner = this.authManager.mainOwnerUsername || 'admin';
 
     if (!isAuth) {
       const hasWork = this.hasGuestCanvasContent();
@@ -440,29 +440,32 @@ export class AuthModal {
       const wsMode = this.authManager.getWorkspaceMode();
       const isMainUnlocked = this.authManager.isMainWorkspaceUnlocked();
       const isMainAdmin = this.authManager.isMainServerAdmin();
-      const backendText = this.formatBackendLabel();
-      const technicians = await this.authManager.listTechnicians().catch(() => []);
-      const lastSyncText = this.authManager.lastSyncedAt
-        ? `${new Date(this.authManager.lastSyncedAt).toLocaleString('id-ID')}${this.authManager.lastUpdatedBy ? ` (@${this.authManager.lastUpdatedBy})` : ''}`
-        : '-';
+      const displayName = user.displayName || user.username;
+      const initials = displayName
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((part) => part[0].toUpperCase())
+        .join('') || 'U';
+      const roleLabel = user.role ? user.role.charAt(0).toUpperCase() + user.role.slice(1) : 'Teknisi';
 
       this.modalEl.innerHTML = `
-        <div class="auth-modal-card auth-glass-card auth-modal-card-wide">
+        <div class="auth-modal-card auth-account-card">
           <div class="auth-modal-header">
-            <div class="auth-modal-title-wrap">
-              <span class="auth-modal-title">Workspace & Akun</span>
-              <span class="auth-backend-pill">${escapeHtml(backendText)}</span>
-            </div>
+            <span class="auth-modal-title">Akun</span>
             <button type="button" id="auth-btn-close" class="btn btn-icon btn-sm" title="Tutup">
-              <i data-lucide="x" style="width: 17px; height: 17px;"></i>
+              <i data-lucide="x" style="width: 16px; height: 16px;"></i>
             </button>
           </div>
 
           <div class="auth-modal-body">
             <div class="auth-profile-banner">
-              <div>
-                <div class="auth-profile-name">${escapeHtml(user.displayName || user.username)}</div>
-                <div class="auth-profile-meta">@${escapeHtml(user.username)} • ${escapeHtml(user.role || 'teknisi')} • Sync: ${escapeHtml(lastSyncText)}</div>
+              <div class="auth-profile-identity">
+                <div class="auth-avatar-badge" aria-hidden="true">${escapeHtml(initials)}</div>
+                <div class="auth-profile-text">
+                  <div class="auth-profile-name">${escapeHtml(displayName)}</div>
+                  <div class="auth-profile-meta">@${escapeHtml(user.username)} &middot; ${escapeHtml(roleLabel)}</div>
+                </div>
               </div>
               <button type="button" id="auth-btn-logout" class="btn btn-sm auth-logout-btn">Keluar</button>
             </div>
@@ -471,94 +474,83 @@ export class AuthModal {
               ${escapeHtml(this.statusMessage)}
             </div>
 
-            <div class="auth-workspace-grid">
-              <button type="button" class="auth-ws-card ${wsMode === 'main' ? 'active' : ''}" data-select-ws="main">
-                <div class="auth-ws-title-row">
-                  <span class="auth-ws-title">Server Utama</span>
-                  <span class="auth-lock-badge ${isMainUnlocked ? 'is-unlocked' : 'is-locked'}">
-                    <i data-lucide="${isMainUnlocked ? 'unlock' : 'lock'}" style="width: 11px; height: 11px;"></i>
-                    <span>${isMainUnlocked ? 'Edit' : 'Read-Only'}</span>
-                  </span>
-                </div>
-                <div class="auth-ws-desc">Template bersama (@${escapeHtml(mainOwner)})</div>
-              </button>
-              <button type="button" class="auth-ws-card ${wsMode === 'personal' ? 'active' : ''}" data-select-ws="personal">
-                <div class="auth-ws-title-row">
-                  <span class="auth-ws-title">Pribadi</span>
-                  <span class="auth-lock-badge is-unlocked">
-                    <i data-lucide="user" style="width: 11px; height: 11px;"></i>
-                    <span>@${escapeHtml(user.username)}</span>
-                  </span>
-                </div>
-                <div class="auth-ws-desc">Workspace privat akun ini</div>
-              </button>
+            <div class="auth-section-group">
+              <div class="auth-section-label">Workspace</div>
+              <div class="auth-workspace-grid">
+                <button type="button" class="auth-ws-card ${wsMode === 'main' ? 'active' : ''}" data-select-ws="main">
+                  <div class="auth-ws-title-row">
+                    <span class="auth-ws-title">Server Utama</span>
+                    <span class="auth-lock-badge ${isMainUnlocked ? 'is-unlocked' : 'is-locked'}">
+                      <i data-lucide="${isMainUnlocked ? 'unlock' : 'lock'}" style="width: 11px; height: 11px;"></i>
+                      <span>${isMainUnlocked ? 'Edit' : 'Read-Only'}</span>
+                    </span>
+                  </div>
+                  <div class="auth-ws-desc">Proyek bersama tim</div>
+                </button>
+                <button type="button" class="auth-ws-card ${wsMode === 'personal' ? 'active' : ''}" data-select-ws="personal">
+                  <div class="auth-ws-title-row">
+                    <span class="auth-ws-title">Pribadi</span>
+                    <span class="auth-lock-badge is-unlocked">
+                      <i data-lucide="user" style="width: 11px; height: 11px;"></i>
+                      <span>Privat</span>
+                    </span>
+                  </div>
+                  <div class="auth-ws-desc">Kanvas milik Anda</div>
+                </button>
+              </div>
             </div>
 
-            <div class="auth-security-box">
-              <div class="auth-security-header">
-                <span class="auth-security-title">
-                  <i data-lucide="${isMainUnlocked ? 'shield-check' : 'lock'}" style="width: 14px; height: 14px;"></i>
-                  <span>Akses Server Utama</span>
-                </span>
-                ${isMainUnlocked ? `
-                  <button type="button" id="auth-btn-lock-server" class="btn btn-secondary btn-sm">Kunci Server</button>
-                ` : ''}
-              </div>
-              ${isMainUnlocked ? '' : `
+            ${wsMode === 'main' ? (
+              isMainUnlocked ? `
+                <div class="auth-unlock-active-row">
+                  <span class="auth-unlock-active-text">
+                    <i data-lucide="shield-check" style="width: 14px; height: 14px;"></i>
+                    <span>Mode edit Server Utama aktif</span>
+                  </span>
+                  <button type="button" id="auth-btn-lock-server" class="btn btn-secondary btn-sm">Kunci</button>
+                </div>
+              ` : `
                 <form id="auth-unlock-server-form" class="auth-inline-form">
-                  <input type="password" id="auth-unlock-server-pass" value="${escapeHtml(this.draftForm.unlockServerPass)}" placeholder="Password akses Server Utama..." required>
+                  <input type="password" id="auth-unlock-server-pass" value="${escapeHtml(this.draftForm.unlockServerPass)}" placeholder="Password edit Server Utama..." required>
                   <button type="submit" id="auth-btn-unlock-server" class="btn btn-primary btn-sm">Buka Kunci</button>
                 </form>
-              `}
-            </div>
+              `
+            ) : ''}
 
-            <div class="auth-actions-grid">
-              <button type="button" id="auth-btn-pull-main" class="btn btn-secondary btn-sm">Muat Server Utama</button>
-              <button type="button" id="auth-btn-push-main" class="btn btn-primary btn-sm">Simpan ke Server Utama</button>
-              <button type="button" id="auth-btn-clone-to-personal" class="btn btn-secondary btn-sm">Salin ke Pribadi</button>
-              <button type="button" id="auth-btn-seed-sample" class="btn btn-secondary btn-sm">Contoh Kampus</button>
-            </div>
-
-            <div class="auth-security-box">
-              <div class="auth-security-header">
-                <span class="auth-security-title">
-                  <i data-lucide="key-round" style="width: 14px; height: 14px;"></i>
-                  <span>Password Server Utama</span>
-                </span>
-                <span class="auth-role-pill">Admin: @${escapeHtml(mainOwner)}</span>
+            ${wsMode === 'main' && isMainUnlocked ? `
+              <div class="auth-actions-grid">
+                <button type="button" id="auth-btn-pull-main" class="btn btn-secondary btn-sm">Muat Ulang</button>
+                <button type="button" id="auth-btn-push-main" class="btn btn-primary btn-sm">Simpan ke Server</button>
               </div>
-              ${isMainAdmin ? `
-                <form id="auth-change-server-pass-form" class="auth-form" style="gap: 8px;">
-                  <div class="auth-actions-grid">
-                    <div class="auth-field">
-                      <input type="password" id="auth-server-new-pass" placeholder="Password server baru..." required>
-                    </div>
-                    <div class="auth-field">
-                      <input type="password" id="auth-server-confirm-pass" placeholder="Konfirmasi password..." required>
-                    </div>
+            ` : `
+              <button type="button" id="auth-btn-clone-to-personal" class="btn btn-secondary btn-sm auth-btn-full">
+                ${wsMode === 'main' ? 'Salin ke Workspace Pribadi' : 'Salin dari Server Utama'}
+              </button>
+            `}
+
+            ${isMainAdmin ? `
+              <details class="auth-admin-details">
+                <summary class="auth-admin-summary">
+                  <span class="auth-admin-summary-left">
+                    <i data-lucide="key-round" style="width: 14px; height: 14px;"></i>
+                    <span>Ubah Password Server Utama</span>
+                  </span>
+                  <i data-lucide="chevron-down" class="auth-admin-chevron" style="width: 14px; height: 14px;"></i>
+                </summary>
+                <form id="auth-change-server-pass-form" class="auth-form auth-admin-form">
+                  <div class="auth-field">
+                    <input type="password" id="auth-server-new-pass" placeholder="Password baru" required>
+                  </div>
+                  <div class="auth-field">
+                    <input type="password" id="auth-server-confirm-pass" placeholder="Konfirmasi password baru" required>
                   </div>
                   <div class="auth-inline-form">
                     <input type="password" id="auth-server-current-pass" placeholder="Password lama (opsional)">
-                    <button type="submit" id="auth-btn-change-server-pass" class="btn btn-primary btn-sm">Ubah Password</button>
+                    <button type="submit" id="auth-btn-change-server-pass" class="btn btn-primary btn-sm">Simpan</button>
                   </div>
                 </form>
-              ` : `
-                <div class="auth-ws-desc">Hanya @${escapeHtml(mainOwner)} / Admin yang dapat mengubah password server.</div>
-              `}
-            </div>
-
-            <div class="auth-section-label">Teknisi Terdaftar (${technicians.length})</div>
-            <div class="auth-users-list">
-              ${technicians.map((t) => `
-                <div class="auth-user-row ${t.username === user.username ? 'is-self' : ''}">
-                  <div>
-                    <strong>${escapeHtml(t.displayName || t.username)}</strong>
-                    <span class="auth-user-handle">@${escapeHtml(t.username)}</span>
-                  </div>
-                  <span class="auth-role-pill">${escapeHtml(t.role || 'teknisi')}</span>
-                </div>
-              `).join('')}
-            </div>
+              </details>
+            ` : ''}
           </div>
         </div>
       `;

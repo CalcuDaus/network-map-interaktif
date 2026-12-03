@@ -49,6 +49,7 @@ import { PacketTracerTopologyEngine } from './topology/packet-tracer-canvas.js';
 import { JobsheetEngine } from './learning/jobsheet-engine.js';
 import { JobsheetPanel } from './ui/jobsheet-panel.js';
 import { OnboardingModal } from './ui/onboarding-modal.js';
+import { FeatureTour } from './ui/feature-tour.js';
 import { WorkspaceController } from './core/workspace-controller.js';
 import { clamp, isMobileTouchDevice } from './utils/helpers.js';
 
@@ -366,12 +367,14 @@ class NetMapApp {
       if (deviceId) this.device3DModelModal?.show?.(deviceId);
     });
 
-    // 14g. Initialize Guided SMK Jobsheet Auto-Grader, Sandbox Dialog & Quick-Start Onboarding (Phase 9)
+    // 14g. Initialize Guided SMK Jobsheet Auto-Grader, 5-Level Basic Syllabus, Quick-Start & Feature Tour
     this.jobsheetEngine = new JobsheetEngine({
       deviceManager: this.deviceManager,
       cableManager: this.cableManager,
       projectStorage: this.projectStorage,
-      getMap3DEngine: () => this.map3DEngine
+      getMap3DEngine: () => this.map3DEngine,
+      getSimulator: () => this.networkSimulator,
+      getPacketTracerCanvas: () => this.packetTracerCanvas
     });
     this.jobsheetPanel = new JobsheetPanel({
       jobsheetEngine: this.jobsheetEngine,
@@ -384,6 +387,10 @@ class NetMapApp {
       getWorkspaceController: () => this.workspaceController,
       getAuthModal: () => this.authModal,
       getMap3DEngine: () => this.map3DEngine
+    });
+    this.featureTour = new FeatureTour({
+      authManager: this.authManager,
+      getAuthModal: () => this.authModal
     });
     this.setupPhase9Controls();
 
@@ -463,6 +470,10 @@ class NetMapApp {
    * Bind Phase 9 controls: Master/Sandbox Guard Banner, Jobsheet triggers, Quick-Start & Shortcuts.
    */
   setupPhase9Controls() {
+    const openBasicSyllabus = () => {
+      if (stateManager.getWorkspaceMode?.() === 'build') return;
+      this.jobsheetPanel?.show('basic');
+    };
     const openJobsheet = () => {
       if (stateManager.getWorkspaceMode?.() === 'build') return;
       this.jobsheetPanel?.show('catalog');
@@ -472,6 +483,10 @@ class NetMapApp {
       this.jobsheetPanel?.openSandboxForkDialog?.();
     };
 
+    document.getElementById('btn-open-basic-syllabus')?.addEventListener('click', openBasicSyllabus);
+    document.getElementById('btn-open-feature-tour')?.addEventListener('click', () => {
+      this.featureTour?.start?.({ force: true });
+    });
     document.getElementById('btn-3d-jobsheet')?.addEventListener('click', openJobsheet);
     document.getElementById('btn-open-jobsheet')?.addEventListener('click', openJobsheet);
     document.getElementById('btn-banner-open-jobsheet')?.addEventListener('click', openJobsheet);
@@ -660,6 +675,10 @@ class NetMapApp {
     const newCanvasNavBtn = document.getElementById('btn-navbar-new-canvas');
     if (newCanvasNavBtn) {
       newCanvasNavBtn.style.display = (!isAuth || stateManager.isStudentSandbox?.()) ? 'inline-flex' : 'none';
+    }
+    const tourMenuBtn = document.getElementById('btn-open-feature-tour');
+    if (tourMenuBtn) {
+      tourMenuBtn.style.display = isAuth ? 'flex' : 'none';
     }
     const status = !isAuth
       ? (isPublic ? 'public-readonly' : (this.projectStorage?.hasSavedGuestCanvas?.() ? 'guest-saved' : 'guest'))
@@ -2009,24 +2028,25 @@ class NetMapApp {
   }
 
   /**
-   * Minimize / restore the mobile top floating navbar dock for completely unobstructed fullscreen.
+   * Mobile fullscreen now uses the unified #app-toolbar navbar (identical to normal mode),
+   * so keep the legacy floating mobile-fs-dock hidden and never hide the main toolbar/HUD.
    */
-  setMobileDockMinimized(minimized, { persist = true } = {}) {
+  setMobileDockMinimized(_minimized, { persist = false } = {}) {
     if (typeof document === 'undefined') return false;
-    this._mobileDockMinimized = Boolean(minimized);
+    this._mobileDockMinimized = false;
     if (persist) {
       try {
-        localStorage.setItem('netmap_mob_dock_min_v1', this._mobileDockMinimized ? '1' : '0');
+        localStorage.setItem('netmap_mob_dock_min_v1', '0');
       } catch { /* ignore storage restrictions */ }
     }
-    document.body.classList.toggle('mobile-dock-minimized', this._mobileDockMinimized);
-    document.getElementById('mobile-fs-dock')?.classList.toggle('is-minimized', this._mobileDockMinimized);
+    document.body.classList.remove('mobile-dock-minimized');
+    document.getElementById('mobile-fs-dock')?.classList.remove('is-minimized');
     const showTab = document.getElementById('btn-mob-show-dock');
     if (showTab) {
-      showTab.classList.toggle('hidden', !this._mobileDockMinimized);
-      showTab.style.display = this._mobileDockMinimized ? 'inline-flex' : 'none';
+      showTab.classList.add('hidden');
+      showTab.style.display = 'none';
     }
-    return this._mobileDockMinimized;
+    return false;
   }
 
   toggleMobileDockMinimized() {
@@ -2084,12 +2104,8 @@ class NetMapApp {
         document.getElementById('btn-mob-left-drawer')?.classList?.remove('active');
         document.getElementById('btn-mob-right-drawer')?.classList?.remove('active');
         this.toolbar?.setWorkspaceFullscreen?.(true, { requestNative: true, lockLandscape: true });
-
-        let savedDockMin = false;
-        try {
-          savedDockMin = localStorage.getItem('netmap_mob_dock_min_v1') === '1';
-        } catch { /* ignore */ }
-        this.setMobileDockMinimized(savedDockMin, { persist: false });
+        this.setMobileDockMinimized(false, { persist: false });
+        requestAnimationFrame(() => this.syncToolbarLayoutFit?.());
 
         // Attempt native fullscreen + landscape lock automatically on the first workspace gesture
         // without blocking ongoing portrait gameplay if user keeps holding phone vertically
@@ -2326,7 +2342,7 @@ class NetMapApp {
         if (!target.closest?.('#mobile-quick-popover') && !target.closest?.('#mobile-fs-dock')) {
           closeOverlays();
         }
-        if (!target.closest?.('.sidebar') && !target.closest?.('#btn-mob-left-drawer') && !target.closest?.('#btn-mob-right-drawer')) {
+        if (!target.closest?.('.sidebar') && !target.closest?.('#btn-mob-left-drawer') && !target.closest?.('#btn-mob-right-drawer') && !target.closest?.('#btn-toggle-left-sidebar') && !target.closest?.('#btn-toggle-right-sidebar')) {
           if (stateManager.getState().ui.leftSidebarOpen) stateManager.toggleSidebar('left', false);
           if (stateManager.getState().ui.rightSidebarOpen) stateManager.toggleSidebar('right', false);
         }

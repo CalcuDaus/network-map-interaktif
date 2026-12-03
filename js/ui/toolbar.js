@@ -97,12 +97,18 @@ export class Toolbar {
       });
     });
 
-    // Sidebar Toggles
+    // Sidebar Toggles (on mobile touch, keep only one drawer open at a time)
     this.btnToggleLeft?.addEventListener('click', () => {
+      if (document.body.classList.contains('is-mobile-touch')) {
+        stateManager.toggleSidebar('right', false);
+      }
       stateManager.toggleSidebar('left');
     });
 
     this.btnToggleRight?.addEventListener('click', () => {
+      if (document.body.classList.contains('is-mobile-touch')) {
+        stateManager.toggleSidebar('left', false);
+      }
       stateManager.toggleSidebar('right');
     });
 
@@ -457,7 +463,8 @@ export class Toolbar {
 
   toggleWorkspaceFullscreen() {
     const isActive = document.body.classList.contains('workspace-fullscreen');
-    this.setWorkspaceFullscreen(!isActive);
+    const isMobileTouch = document.body.classList.contains('is-mobile-touch');
+    this.setWorkspaceFullscreen(!isActive, { requestNative: true, lockLandscape: isMobileTouch });
   }
 
   requestNativeFullscreenAndLandscape() {
@@ -558,6 +565,8 @@ export class Toolbar {
       if (sidebarEl) {
         sidebarEl.classList.toggle('collapsed', !open);
       }
+      if (side === 'left') this.btnToggleLeft?.classList.toggle('active', open);
+      if (side === 'right') this.btnToggleRight?.classList.toggle('active', open);
     };
     const uiState = stateManager.getState().ui || {};
     applySidebarCollapsedClass('left', Boolean(uiState.leftSidebarOpen));

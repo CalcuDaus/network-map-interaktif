@@ -4,32 +4,55 @@
  */
 
 export const CABLE_CATEGORIES = {
+  'utp-straight': {
+    id: 'utp-straight',
+    name: 'UTP Straight-Through (T568B)',
+    type: 'ethernet',
+    wiring: 'straight',
+    color: '#2563eb', // Royal Blue (Solid)
+    strokeWidth: 3.2,
+    dash: [],
+    description: 'Kabel UTP Straight untuk perangkat berbeda jenis (PC/Laptop/Router/Server/AP <-> Switch)'
+  },
+  'utp-cross': {
+    id: 'utp-cross',
+    name: 'UTP Crossover (T568A-T568B)',
+    type: 'ethernet',
+    wiring: 'cross',
+    color: '#0284c7', // Sky Cobalt (Dashed like Packet Tracer)
+    strokeWidth: 3.2,
+    dash: [8, 5],
+    description: 'Kabel UTP Cross untuk perangkat sejenis (Laptop <-> Laptop, PC <-> Router, Switch <-> Switch, Router <-> Router)'
+  },
   'cat5e': {
     id: 'cat5e',
     name: 'UTP Cat5e (1 Gbps)',
     type: 'ethernet',
+    wiring: 'auto',
     color: '#3b82f6', // Electric Blue
     strokeWidth: 3,
     dash: [],
-    description: 'Kabel tembaga twisted pair 1 Gbps max 100m'
+    description: 'Kabel tembaga twisted pair 1 Gbps max 100m (Auto-MDIX)'
   },
   'cat6': {
     id: 'cat6',
     name: 'UTP Cat6 (10 Gbps)',
     type: 'ethernet',
+    wiring: 'auto',
     color: '#2563eb', // Royal Blue
     strokeWidth: 3.5,
     dash: [],
-    description: 'Kabel tembaga standar gigabit & 10G jarak pendek'
+    description: 'Kabel tembaga standar gigabit & 10G jarak pendek (Auto-MDIX)'
   },
   'cat6a': {
     id: 'cat6a',
     name: 'UTP Cat6A (10 Gbps 100m)',
     type: 'ethernet',
+    wiring: 'auto',
     color: '#8b5cf6', // Violet / Purple
     strokeWidth: 4,
     dash: [],
-    description: 'Kabel shielded 10 Gbps full 100 meter'
+    description: 'Kabel shielded 10 Gbps full 100 meter (Auto-MDIX)'
   },
   'fiber-sm': {
     id: 'fiber-sm',
@@ -133,6 +156,82 @@ export function getMediaTypeByCableCategory(category) {
   if (category === 'coaxial') return 'coaxial';
   if (category === 'wireless-link' || category === 'cellular-5g' || category === 'cellular-4g') return 'wireless';
   return 'twisted-pair';
+}
+
+/**
+ * Determine whether a device uses MDI-X pinout (L2 concentrators: Switch / Hub / ONT)
+ * vs MDI pinout (PC, Laptop, Server, Router, AP, Printer, ISP, BTS).
+ * @param {Object} dev
+ * @returns {boolean}
+ */
+export function isMdixDevice(dev) {
+  const t = String(dev?.type || '').toLowerCase();
+  if (!t) return false;
+  if (t.includes('switch') || t === 'hub' || t === 'ont' || t === 'onu') return true;
+  if (/^(mikrotik-crs|ruijie-(?:s|nbs|es)|tplink-(?:ls|sg|sx))/.test(t)) return true;
+  return false;
+}
+
+/**
+ * Recommend IEEE 802.3 UTP wiring ('straight' vs 'cross') between two devices.
+ * Same pinout group (MDI<->MDI or MDI-X<->MDI-X) requires 'cross'; different requires 'straight'.
+ * @param {Object} srcDev
+ * @param {Object} dstDev
+ * @returns {'straight'|'cross'}
+ */
+export function getRecommendedUtpWiring(srcDev, dstDev) {
+  return isMdixDevice(srcDev) === isMdixDevice(dstDev) ? 'cross' : 'straight';
+}
+
+/**
+ * Validate UTP Straight-Through vs Crossover wiring on a cable connection.
+ * Explicit 'utp-straight' / 'utp-cross' (or details.utpWiring = 'straight'|'cross') is strictly validated;
+ * legacy 'cat5e'/'cat6'/'cat6a' without explicit wiring acts as Auto-MDIX for full backward compatibility.
+ * @param {Object} cable
+ * @param {Object} srcDev
+ * @param {Object} dstDev
+ * @param {{ strictAutoMdix?: boolean }} [options]
+ * @returns {{ ok: boolean, enforced: boolean, expected: 'straight'|'cross', actual: 'straight'|'cross'|'auto', reason: string }}
+ */
+export function evaluateUtpWiringCompatibility(cable, srcDev, dstDev, { strictAutoMdix = false } = {}) {
+  const cat = String(cable?.cableCategory || 'cat6').toLowerCase();
+  const expected = getRecommendedUtpWiring(srcDev, dstDev);
+
+  if (getMediaTypeByCableCategory(cat) !== 'twisted-pair') {
+    return { ok: true, enforced: false, expected, actual: 'auto', reason: '' };
+  }
+
+  let actual = 'auto';
+  if (cat === 'utp-straight' || cable?.details?.utpWiring === 'straight') actual = 'straight';
+  else if (cat === 'utp-cross' || cable?.details?.utpWiring === 'cross') actual = 'cross';
+
+  if (actual === 'auto') {
+    if (strictAutoMdix) {
+      return {
+        ok: false,
+        enforced: true,
+        expected,
+        actual: 'auto',
+        reason: `Pilih jenis kabel UTP ${expected === 'cross' ? 'Crossover' : 'Straight-Through'} secara eksplisit antara "${srcDev?.name || 'A'}" dan "${dstDev?.name || 'B'}".`
+      };
+    }
+    return { ok: true, enforced: false, expected, actual: 'auto', reason: '' };
+  }
+
+  if (actual === expected) {
+    return { ok: true, enforced: true, expected, actual, reason: '' };
+  }
+
+  const pairKind = expected === 'cross' ? 'perangkat sejenis' : 'perangkat berbeda jenis';
+  const expectedLabel = expected === 'cross' ? 'UTP Crossover' : 'UTP Straight-Through';
+  const actualLabel = actual === 'cross' ? 'UTP Crossover' : 'UTP Straight-Through';
+  return {
+    ok: false,
+    enforced: true,
+    expected,
+    actual,
+    reason: `Kabel salah tipe (Layer 1): "${srcDev?.name || 'Sumber'}" <-> "${dstDev?.name || 'Tujuan'}" (${pairKind}) memerlukan ${expectedLabel}, bukan ${actualLabel}.`
+  };
 }
 
 /**

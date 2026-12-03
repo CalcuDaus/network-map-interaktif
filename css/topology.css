@@ -754,9 +754,9 @@ body.is-mobile-touch .pt-port-popup:not(.hidden) {
   }
 }
 
-/* Mobile Fullscreen: push Topology toolbar & hint pill cleanly below #mobile-fs-dock */
+/* Mobile Fullscreen uses unified #app-toolbar above #map-viewport, so Topology dock keeps normal offset */
 body.is-mobile-touch.workspace-fullscreen .pt-topo-dock {
-  top: 50px;
+  top: 8px;
   max-width: calc(100vw - 16px);
   padding: 4px 7px;
   gap: 4px;
@@ -765,22 +765,14 @@ body.is-mobile-touch.workspace-fullscreen .pt-topo-dock {
 }
 
 body.is-mobile-touch.workspace-fullscreen .pt-topo-hint-pill {
-  top: 94px;
+  top: 52px;
 }
 
 body.is-mobile-touch.workspace-fullscreen.is-mobile-portrait .pt-topo-dock {
-  top: 48px;
-}
-
-body.is-mobile-touch.workspace-fullscreen.is-mobile-portrait .pt-topo-hint-pill {
-  top: 92px;
-}
-
-body.is-mobile-touch.workspace-fullscreen.mobile-dock-minimized .pt-topo-dock {
   top: 8px;
 }
 
-body.is-mobile-touch.workspace-fullscreen.mobile-dock-minimized .pt-topo-hint-pill {
+body.is-mobile-touch.workspace-fullscreen.is-mobile-portrait .pt-topo-hint-pill {
   top: 52px;
 }
 

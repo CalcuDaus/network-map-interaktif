@@ -11,14 +11,18 @@ import { sha256Hex } from '../storage/auth-manager.js';
 import { DeviceSchema } from '../devices/device-schema.js';
 import { CableSchema } from '../connections/cable-schema.js';
 import { evaluateCableNeatness } from '../connections/cable-routing-engine.js';
+import { evaluateUtpWiringCompatibility } from '../connections/cable-library.js';
 import {
   isDecorationRoom,
   isPointInsideRoomOBB,
   buildBuildingDocumentationSummary
 } from '../map/room-spatial-index.js';
 import { BUILTIN_JOBSHEETS, validateCustomJobsheet } from './jobsheet-catalog.js';
+import { BASIC_SYLLABUS_LEVELS, BASIC_SYLLABUS_LABS } from './basic-syllabus-catalog.js';
 
 const CUSTOM_JOBSHEETS_KEY = 'netmap_custom_jobsheets_v1';
+const BASIC_PROGRESS_KEY = 'netmap_basic_syllabus_progress_v1';
+const BASIC_FREEMODE_KEY = 'netmap_basic_syllabus_freemode_v1';
 
 function parseIpOctets(ipStr) {
   const clean = String(ipStr || '').trim().split('/')[0];
@@ -61,20 +65,34 @@ export class JobsheetEngine {
    * @param {import('../storage/project-storage.js').ProjectStorage} [options.projectStorage]
    * @param {() => import('../map/map-3d-engine.js').Map3DEngine} [options.getMap3DEngine]
    */
-  constructor({ deviceManager, cableManager, projectStorage = null, getMap3DEngine = null }) {
+  constructor({
+    deviceManager,
+    cableManager,
+    projectStorage = null,
+    getMap3DEngine = null,
+    getSimulator = null,
+    getPacketTracerCanvas = null
+  }) {
     this.deviceManager = deviceManager;
     this.cableManager = cableManager;
     this.projectStorage = projectStorage;
     this.getMap3DEngine = getMap3DEngine;
+    this.getSimulator = getSimulator;
+    this.getPacketTracerCanvas = getPacketTracerCanvas;
 
     this.customJobsheets = this._loadCustomJobsheets();
+    this.basicProgress = this._loadBasicProgress();
+    this.basicFreeMode = this._loadBasicFreeMode();
     this.activeJobsheet = null;
     this.targetRoomId = null;
     this.startedAt = null;
+    this.starterKeyToId = new Map();
     this.pingHistory = [];
+    this.webHistory = [];
     this.dhcpLeasedDeviceIds = new Set();
     this.injectedBugMeta = null;
     this.lastEvaluation = null;
+    this._isEvaluating = false;
 
     this.bindEvents();
   }
@@ -98,8 +116,72 @@ export class JobsheetEngine {
     } catch { /* ignore */ }
   }
 
-  getAllJobsheets() {
+  _loadBasicProgress() {
+    try {
+      if (typeof localStorage === 'undefined') return {};
+      const raw = localStorage.getItem(BASIC_PROGRESS_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch { return {}; }
+  }
+
+  _saveBasicProgress() {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      localStorage.setItem(BASIC_PROGRESS_KEY, JSON.stringify(this.basicProgress));
+    } catch { /* ignore */ }
+  }
+
+  _loadBasicFreeMode() {
+    try {
+      if (typeof localStorage === 'undefined') return false;
+      return localStorage.getItem(BASIC_FREEMODE_KEY) === '1';
+    } catch { return false; }
+  }
+
+  setBasicFreeMode(enabled) {
+    this.basicFreeMode = Boolean(enabled);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(BASIC_FREEMODE_KEY, this.basicFreeMode ? '1' : '0');
+      }
+    } catch { /* ignore */ }
+    eventBus.emit('jobsheet:catalog-updated');
+    return this.basicFreeMode;
+  }
+
+  getBasicSyllabusLevels() {
+    return BASIC_SYLLABUS_LEVELS;
+  }
+
+  getBasicSyllabusLabs() {
+    return BASIC_SYLLABUS_LABS;
+  }
+
+  getBasicSyllabusProgress() {
+    return this.basicProgress || {};
+  }
+
+  isBasicLabUnlocked(labId) {
+    if (this.basicFreeMode) return true;
+    const idx = BASIC_SYLLABUS_LABS.findIndex((l) => l.id === labId);
+    if (idx <= 0) return true;
+    const prevLab = BASIC_SYLLABUS_LABS[idx - 1];
+    return Boolean(this.basicProgress?.[prevLab.id]?.passed);
+  }
+
+  getNextBasicLab(currentLabId) {
+    const idx = BASIC_SYLLABUS_LABS.findIndex((l) => l.id === currentLabId);
+    if (idx < 0 || idx >= BASIC_SYLLABUS_LABS.length - 1) return null;
+    return BASIC_SYLLABUS_LABS[idx + 1];
+  }
+
+  getSmkJobsheets() {
     return [...BUILTIN_JOBSHEETS, ...this.customJobsheets];
+  }
+
+  getAllJobsheets() {
+    return [...BUILTIN_JOBSHEETS, ...BASIC_SYLLABUS_LABS, ...this.customJobsheets];
   }
 
   getJobsheetById(id) {
@@ -218,7 +300,9 @@ export class JobsheetEngine {
     this.activeJobsheet = js;
     this.targetRoomId = targetRoom?.id || null;
     this.startedAt = Date.now();
+    this.starterKeyToId = new Map();
     this.pingHistory = [];
+    this.webHistory = [];
     this.dhcpLeasedDeviceIds.clear();
     this.injectedBugMeta = null;
 
@@ -234,6 +318,18 @@ export class JobsheetEngine {
           this.deviceManager.deleteDevice(d.id);
         }
       });
+    } else if (js.setupMode === 'topology-canvas') {
+      // Clear current sandbox canvas cleanly so lab starts with exact focused topology
+      (this.cableManager?.getAllConnections?.() || []).slice().forEach((c) => this.cableManager?.deleteConnection?.(c.id));
+      (this.deviceManager?.getAllDevices?.() || []).slice().forEach((d) => this.deviceManager?.deleteDevice?.(d.id));
+      this._seedStarterTopology(js, anchorX, anchorY);
+      stateManager.setWorkspaceMode?.('network');
+      if (stateManager.getViewMode?.() !== 'topology') {
+        stateManager.setViewMode?.('topology');
+      }
+      setTimeout(() => {
+        this.getPacketTracerCanvas?.()?.fitToScreen?.();
+      }, 60);
     } else if (js.setupMode === 'starter-topology' || js.setupMode === 'inject-troubleshooting-bugs') {
       this._seedStarterTopology(js, anchorX, anchorY);
     }
@@ -255,45 +351,63 @@ export class JobsheetEngine {
     const starterDevs = Array.isArray(js.starterDevices) ? js.starterDevices : [];
     const starterCabs = Array.isArray(js.starterCables) ? js.starterCables : [];
 
-    starterDevs.forEach((sd) => {
+    starterDevs.forEach((sd, idx) => {
       const id = generateId(`jsdev-${sd.key || 'd'}`);
+      const netInit = {
+        ip: sd.ip || sd.network?.ip || '',
+        subnet: sd.subnet || sd.network?.subnet || '255.255.255.0',
+        vlan: Number(sd.vlan ?? sd.network?.vlan ?? 1),
+        gateway: sd.gateway || sd.network?.gateway || '',
+        dns: sd.dns || sd.network?.dns || '',
+        ...(sd.network || {}),
+        ...(sd.interfaces ? { interfaces: structuredClone(sd.interfaces) } : {})
+      };
       const devObj = DeviceSchema.create({
         id,
         name: sd.name,
         type: sd.type,
         category: sd.category || 'core',
+        slotId: sd.slotId || undefined,
+        labKey: sd.key || `d${idx}`,
+        ports: Array.isArray(sd.ports) ? structuredClone(sd.ports) : undefined,
         position: {
-          x: Math.max(0.05, Math.min(0.95, anchorX + (Number(sd.offsetX) || 0))),
-          y: Math.max(0.05, Math.min(0.95, anchorY + (Number(sd.offsetY) || 0)))
+          x: Math.max(0.05, Math.min(0.95, sd.logicalPos ? (sd.logicalPos.x / 800) : (anchorX + (Number(sd.offsetX) || 0)))),
+          y: Math.max(0.05, Math.min(0.95, sd.logicalPos ? (sd.logicalPos.y / 500) : (anchorY + (Number(sd.offsetY) || 0))))
         },
+        logicalPosition: sd.logicalPos ? { x: sd.logicalPos.x, y: sd.logicalPos.y } : undefined,
         spatial3d: { elevationMeters: Number(sd.elevation) || 1.0 },
-        network: {
-          ip: sd.ip || '',
-          subnet: '255.255.255.0',
-          vlan: Number(sd.vlan) || 1,
-          gateway: sd.gateway || ''
-        },
+        network: netInit,
         status: 'online'
       });
+      devObj.labKey = sd.key || `d${idx}`;
+      if (sd.logicalPos) devObj.logicalPosition = { x: sd.logicalPos.x, y: sd.logicalPos.y };
+      if (sd.slotId) devObj.slotId = sd.slotId;
+      if (Array.isArray(sd.ports)) devObj.ports = structuredClone(sd.ports);
+      devObj.network = { ...(devObj.network || {}), ...netInit };
       this.deviceManager?.addDevice?.(devObj);
       keyToId.set(sd.key, id);
     });
+
+    this.starterKeyToId = keyToId;
 
     starterCabs.forEach((sc) => {
       const srcId = keyToId.get(sc.from);
       const dstId = keyToId.get(sc.to);
       if (!srcId || !dstId) return;
+      const cat = sc.cableCategory || 'cat6';
+      const wiring = cat === 'utp-straight' ? 'straight' : (cat === 'utp-cross' ? 'cross' : (sc.utpWiring || 'auto'));
       const cabObj = CableSchema.create({
         id: generateId('jscab'),
         name: sc.name || `Link ${sc.from} -> ${sc.to}`,
         source: srcId,
         destination: dstId,
         type: sc.type || 'ethernet',
-        cableCategory: sc.cableCategory || 'cat6',
+        cableCategory: cat,
         status: 'active',
         details: {
           portSource: sc.portSource || '',
-          portDestination: sc.portDestination || ''
+          portDestination: sc.portDestination || '',
+          utpWiring: wiring
         }
       });
       this.cableManager?.addConnection?.(cabObj);
@@ -356,7 +470,7 @@ export class JobsheetEngine {
   }
 
   recordPingResult(res) {
-    if (!res) return;
+    if (!res || this._isEvaluating) return;
     this.pingHistory.push({
       success: Boolean(res.success),
       sourceId: res.sourceId || '',
@@ -370,11 +484,36 @@ export class JobsheetEngine {
     }
   }
 
+  recordWebResult(res) {
+    if (!res || this._isEvaluating) return;
+    this.webHistory.push({
+      success: Boolean(res.success),
+      host: String(res.host || '').toLowerCase(),
+      resolvedIp: res.resolvedIp || '',
+      httpStatus: res.httpStatus || 0,
+      at: Date.now()
+    });
+    if (this.activeJobsheet) {
+      this.evaluateAll();
+    }
+  }
+
   recordDhcpLease(deviceId) {
+    if (this._isEvaluating) return;
     if (deviceId) this.dhcpLeasedDeviceIds.add(deviceId);
     if (this.activeJobsheet) {
       this.evaluateAll();
     }
+  }
+
+  _resolveLabDevice(key, devices = []) {
+    if (!key) return null;
+    const mappedId = this.starterKeyToId?.get?.(key);
+    if (mappedId) {
+      const byId = devices.find((d) => d.id === mappedId) || this.deviceManager?.getDeviceById?.(mappedId);
+      if (byId) return byId;
+    }
+    return devices.find((d) => d.labKey === key || d.id === key || d.name === key) || null;
   }
 
   /**
@@ -382,47 +521,68 @@ export class JobsheetEngine {
    * @returns {Object|null}
    */
   evaluateAll() {
-    if (!this.activeJobsheet) return null;
-    const js = this.activeJobsheet;
-    const devices = this.deviceManager?.getAllDevices?.() || [];
-    const connections = this.cableManager?.getAllConnections?.() || [];
-    const rooms = stateManager.getRooms3d?.() || [];
-    const spatialOpts = this._getSpatialOptions();
+    if (!this.activeJobsheet || this._isEvaluating) return this.lastEvaluation;
+    this._isEvaluating = true;
+    try {
+      const js = this.activeJobsheet;
+      const devices = this.deviceManager?.getAllDevices?.() || [];
+      const connections = this.cableManager?.getAllConnections?.() || [];
+      const rooms = stateManager.getRooms3d?.() || [];
+      const spatialOpts = this._getSpatialOptions();
 
-    const evaluatedTasks = js.tasks.map((task) => {
-      const res = this._evaluateSingleTask(task.evaluator || {}, {
-        js,
-        devices,
-        connections,
-        rooms,
-        spatialOpts
+      const evaluatedTasks = js.tasks.map((task) => {
+        const res = this._evaluateSingleTask(task.evaluator || {}, {
+          js,
+          devices,
+          connections,
+          rooms,
+          spatialOpts
+        });
+        return {
+          ...task,
+          passed: Boolean(res.passed),
+          detail: String(res.detail || '')
+        };
       });
-      return {
-        ...task,
-        passed: Boolean(res.passed),
-        detail: String(res.detail || '')
+
+      const totalWeight = evaluatedTasks.reduce((acc, t) => acc + (Number(t.weight) || 0), 0) || 100;
+      const earnedWeight = evaluatedTasks.reduce((acc, t) => acc + (t.passed ? (Number(t.weight) || 0) : 0), 0);
+      const score = Math.round((earnedWeight / totalWeight) * 100);
+      const passedCount = evaluatedTasks.filter((t) => t.passed).length;
+      const elapsedSeconds = this.startedAt ? Math.max(0, Math.round((Date.now() - this.startedAt) / 1000)) : 0;
+
+      // Persist basic syllabus completion progress (unlocks next lab at score >= 75)
+      if (js.track === 'basic-syllabus') {
+        const prev = this.basicProgress[js.id] || { bestScore: 0, passed: false };
+        const nowPassed = prev.passed || score >= 75;
+        const nextBest = Math.max(Number(prev.bestScore || 0), score);
+        if (nextBest !== prev.bestScore || nowPassed !== prev.passed) {
+          this.basicProgress[js.id] = {
+            bestScore: nextBest,
+            passed: nowPassed,
+            completedAt: nowPassed ? (prev.completedAt || new Date().toISOString()) : null
+          };
+          this._saveBasicProgress();
+          eventBus.emit('jobsheet:catalog-updated');
+        }
+      }
+
+      const summary = {
+        jobsheet: js,
+        targetRoomId: this.targetRoomId,
+        tasks: evaluatedTasks,
+        passedCount,
+        totalCount: evaluatedTasks.length,
+        score,
+        isComplete: passedCount === evaluatedTasks.length && evaluatedTasks.length > 0,
+        elapsedSeconds
       };
-    });
-
-    const totalWeight = evaluatedTasks.reduce((acc, t) => acc + (Number(t.weight) || 0), 0) || 100;
-    const earnedWeight = evaluatedTasks.reduce((acc, t) => acc + (t.passed ? (Number(t.weight) || 0) : 0), 0);
-    const score = Math.round((earnedWeight / totalWeight) * 100);
-    const passedCount = evaluatedTasks.filter((t) => t.passed).length;
-    const elapsedSeconds = this.startedAt ? Math.max(0, Math.round((Date.now() - this.startedAt) / 1000)) : 0;
-
-    const summary = {
-      jobsheet: js,
-      targetRoomId: this.targetRoomId,
-      tasks: evaluatedTasks,
-      passedCount,
-      totalCount: evaluatedTasks.length,
-      score,
-      isComplete: passedCount === evaluatedTasks.length && evaluatedTasks.length > 0,
-      elapsedSeconds
-    };
-    this.lastEvaluation = summary;
-    eventBus.emit('jobsheet:evaluated', summary);
-    return summary;
+      this.lastEvaluation = summary;
+      eventBus.emit('jobsheet:evaluated', summary);
+      return summary;
+    } finally {
+      this._isEvaluating = false;
+    }
   }
 
   _evaluateSingleTask(ev, { js, devices, connections, spatialOpts }) {
@@ -495,6 +655,10 @@ export class JobsheetEngine {
       const present = new Set();
       for (const d of devices) {
         if (Number(d.network?.vlan) > 0) present.add(Number(d.network.vlan));
+        Object.values(d.network?.interfaces || {}).forEach((ifc) => {
+          if (Number(ifc?.vlan) > 0) present.add(Number(ifc.vlan));
+          if (Array.isArray(ifc?.allowedVlans)) ifc.allowedVlans.forEach((v) => present.add(Number(v)));
+        });
         Object.values(d.simConfig?.interfaces || {}).forEach((ifc) => {
           if (Number(ifc?.accessVlan) > 0) present.add(Number(ifc.accessVlan));
           if (Number(ifc?.nativeVlan) > 0) present.add(Number(ifc.nativeVlan));
@@ -510,33 +674,46 @@ export class JobsheetEngine {
 
     if (type === 'trunk-port-configured') {
       const minCount = Number(ev.minCount) || 1;
+      const reqVlans = Array.isArray(ev.requiredVlans) ? ev.requiredVlans.map(Number) : [];
       let count = 0;
       for (const d of devices) {
-        Object.values(d.simConfig?.interfaces || {}).forEach((ifc) => {
-          if (String(ifc?.mode || '').toLowerCase() === 'trunk') count += 1;
+        const allIfs = [...Object.values(d.network?.interfaces || {}), ...Object.values(d.simConfig?.interfaces || {})];
+        allIfs.forEach((ifc) => {
+          if (String(ifc?.mode || '').toLowerCase() !== 'trunk') return;
+          if (reqVlans.length > 0) {
+            const allowed = Array.isArray(ifc?.allowedVlans) ? ifc.allowedVlans.map(Number) : (Array.isArray(ifc?.trunkVlans) ? ifc.trunkVlans.map(Number) : []);
+            if (!reqVlans.every((v) => allowed.includes(v))) return;
+          }
+          count += 1;
         });
       }
       return {
         passed: count >= minCount,
-        detail: `${count}/${minCount} port mode trunk`
+        detail: `${count}/${minCount} port mode trunk${reqVlans.length ? ` (VLAN ${reqVlans.join(',')})` : ''}`
       };
     }
 
     if (type === 'dhcp-server-enabled') {
       const ok = devices.some((d) =>
+        Object.values(d.network?.dhcp?.servers || {}).some((s) => Boolean(s?.enabled)) ||
         Object.values(d.simConfig?.dhcpServers || {}).some((s) => Boolean(s?.enabled))
       );
       return { passed: ok, detail: ok ? 'DHCP Server aktif' : 'DHCP Server belum aktif' };
     }
 
     if (type === 'nat-masquerade-enabled') {
-      const ok = devices.some((d) => Boolean(d.simConfig?.nat?.masquerade));
+      const scopeDevs = ev.deviceKey ? [this._resolveLabDevice(ev.deviceKey, devices)].filter(Boolean) : devices;
+      const ok = scopeDevs.some((d) =>
+        Boolean(d.network?.nat?.masquerade) ||
+        Object.values(d.network?.interfaces || {}).some((i) => Boolean(i?.natMasquerade)) ||
+        Boolean(d.simConfig?.nat?.masquerade)
+      );
       return { passed: ok, detail: ok ? 'NAT Masquerade aktif' : 'NAT Masquerade belum aktif' };
     }
 
     if (type === 'dhcp-client-leased') {
       const leased = this.dhcpLeasedDeviceIds.size > 0
-        || devices.some((d) => Boolean(d.simConfig?.dhcpLease?.ip) || (d.category === 'endDevice' && parseIpOctets(d.network?.ip)));
+        || devices.some((d) => Boolean(d.simConfig?.dhcpLease?.ip) || ((d.category === 'endDevice' || d.category === 'end-device') && parseIpOctets(d.network?.ip)));
       return { passed: leased, detail: leased ? 'Client memperoleh IP otomatis' : 'Belum ada lease DHCP client' };
     }
 
@@ -566,10 +743,252 @@ export class JobsheetEngine {
     }
 
     if (type === 'ssid-configured') {
-      const ap = devices.find((d) => matchesDeviceRole(d, 'access-point') && String(d.network?.ssid || '').trim().length > 0);
+      const scopeDevs = ev.deviceKey ? [this._resolveLabDevice(ev.deviceKey, devices)].filter(Boolean) : devices;
+      const ap = scopeDevs.find((d) => {
+        if (!ev.deviceKey && !matchesDeviceRole(d, 'access-point')) return false;
+        const ssid = String(d.network?.wireless?.ssid || d.wirelessCoverage?.ssid || d.network?.ssid || '').trim();
+        if (!ssid) return false;
+        if (ev.requireWpa2) {
+          return d.network?.wireless?.security === 'wpa2' && String(d.network?.wireless?.password || '').trim().length >= 4;
+        }
+        return true;
+      });
+      const foundSsid = ap ? (ap.network?.wireless?.ssid || ap.wirelessCoverage?.ssid || ap.network?.ssid) : '';
       return {
         passed: Boolean(ap),
-        detail: ap ? `SSID: ${ap.network.ssid}` : 'Belum ada SSID WiFi dikonfigurasi pada AP'
+        detail: ap
+          ? `SSID: ${foundSsid}${ev.requireWpa2 ? ' (WPA2 aktif)' : ''}`
+          : (ev.requireWpa2 ? 'Atur SSID & aktifkan keamanan WPA2 + password pada AP' : 'Belum ada SSID WiFi dikonfigurasi pada AP')
+      };
+    }
+
+    // =========================================================================
+    // Basic 5-Level Syllabus Evaluators (Topology-Canvas Mode)
+    // =========================================================================
+    if (type === 'cable-wiring-correct') {
+      const fromDev = ev.fromKey ? this._resolveLabDevice(ev.fromKey, devices) : null;
+      const toDev = ev.toKey ? this._resolveLabDevice(ev.toKey, devices) : null;
+      if (ev.fromKey && ev.toKey) {
+        if (!fromDev || !toDev) return { passed: false, detail: 'Perangkat pasangan belum ditemukan' };
+        const link = connections.find((c) => c.status !== 'damaged' && c.status !== 'inactive' && (
+          (c.source === fromDev.id && c.destination === toDev.id) ||
+          (c.source === toDev.id && c.destination === fromDev.id)
+        ));
+        if (!link) return { passed: false, detail: `Belum ada kabel antara ${fromDev.name} dan ${toDev.name}` };
+        const wCheck = evaluateUtpWiringCompatibility(link, fromDev, toDev, { strictAutoMdix: Boolean(ev.strictExplicit) });
+        const expectedOk = !ev.expectedWiring || wCheck.actual === ev.expectedWiring;
+        const ok = wCheck.ok && expectedOk;
+        return {
+          passed: ok,
+          detail: ok
+            ? `${fromDev.name} <-> ${toDev.name}: ${wCheck.actual === 'cross' ? 'UTP Crossover' : 'UTP Straight-Through'} benar`
+            : (wCheck.reason || `Gunakan kabel ${ev.expectedWiring === 'cross' ? 'UTP Crossover' : 'UTP Straight-Through'}`)
+        };
+      }
+      const utpLinks = connections.filter((c) => c.type === 'ethernet' || c.cableCategory?.startsWith('utp-'));
+      const bad = utpLinks.find((c) => {
+        const a = devices.find((d) => d.id === c.source);
+        const b = devices.find((d) => d.id === c.destination);
+        return !evaluateUtpWiringCompatibility(c, a, b, { strictAutoMdix: Boolean(ev.strictExplicit) }).ok;
+      });
+      return {
+        passed: utpLinks.length > 0 && !bad,
+        detail: utpLinks.length === 0 ? 'Belum ada kabel UTP terpasang' : (!bad ? 'Semua kabel UTP sesuai aturan Straight/Cross' : 'Ada kabel UTP yang salah tipe Straight/Cross')
+      };
+    }
+
+    if (type === 'static-ip-pair') {
+      const keys = Array.isArray(ev.keys) ? ev.keys : [];
+      const cidr = ev.cidr || '192.168.1.0/24';
+      const ips = new Set();
+      let validCount = 0;
+      for (const k of keys) {
+        const d = this._resolveLabDevice(k, devices);
+        const ip = String(d?.network?.ip || '').split('/')[0].trim();
+        if (d && ip && ipInCidr(ip, cidr)) {
+          validCount += 1;
+          ips.add(ip);
+        }
+      }
+      const noDup = ips.size === keys.length;
+      const ok = keys.length > 0 && validCount === keys.length && noDup;
+      return {
+        passed: ok,
+        detail: ok
+          ? `IP valid & unik pada ${cidr} (${[...ips].join(', ')})`
+          : (validCount === keys.length && !noDup ? 'IP ganda terdeteksi — gunakan IP berbeda' : `${validCount}/${keys.length} perangkat sudah ber-IP pada ${cidr}`)
+      };
+    }
+
+    if (type === 'ping-pair-success') {
+      const src = this._resolveLabDevice(ev.fromKey, devices);
+      const dst = this._resolveLabDevice(ev.toKey, devices);
+      if (!src || !dst) return { passed: false, detail: 'Perangkat sumber/tujuan tidak ditemukan' };
+      const sim = this.getSimulator?.();
+      if (sim?.simulatePing) {
+        const live = sim.simulatePing(src.id, dst.id);
+        return {
+          passed: Boolean(live?.success),
+          detail: live?.success
+            ? `Ping ${src.name} -> ${dst.name} berhasil (${live.targetIp})`
+            : `Belum terhubung: ${live?.reason || live?.summary || 'Ping gagal'}`
+        };
+      }
+      const hit = this.pingHistory.some((p) => p.success && p.sourceId === src.id && p.targetId === dst.id);
+      return { passed: hit, detail: hit ? 'Ping berhasil' : `Jalankan Ping dari ${src.name} ke ${dst.name}` };
+    }
+
+    if (type === 'ping-pair-blocked') {
+      const src = this._resolveLabDevice(ev.fromKey, devices);
+      const dst = this._resolveLabDevice(ev.toKey, devices);
+      if (!src || !dst) return { passed: false, detail: 'Perangkat tidak ditemukan' };
+      const hasSrcIp = Boolean(parseIpOctets(src.network?.ip));
+      const hasDstIp = Boolean(parseIpOctets(dst.network?.ip));
+      const hasSrcLink = connections.some((c) => c.status === 'active' && (c.source === src.id || c.destination === src.id));
+      const hasDstLink = connections.some((c) => c.status === 'active' && (c.source === dst.id || c.destination === dst.id));
+      if (!hasSrcIp || !hasDstIp || !hasSrcLink || !hasDstLink) {
+        return { passed: false, detail: 'Pastikan kedua PC tersambung kabel & memiliki IP terlebih dahulu' };
+      }
+      const sim = this.getSimulator?.();
+      const live = sim?.simulatePing?.(src.id, dst.id);
+      const blocked = live ? !live.success : false;
+      return {
+        passed: blocked,
+        detail: blocked
+          ? `Isolasi VLAN terbukti (${src.name} -> ${dst.name} terblokir)`
+          : `${src.name} masih bisa Ping ke ${dst.name} — pisahkan ke VLAN berbeda`
+      };
+    }
+
+    if (type === 'subinterface-configured') {
+      const rtr = ev.deviceKey ? this._resolveLabDevice(ev.deviceKey, devices) : devices.find((d) => matchesDeviceRole(d, 'router'));
+      const reqVlans = Array.isArray(ev.vlans) ? ev.vlans.map(Number) : [10, 20];
+      if (!rtr) return { passed: false, detail: 'Router tidak ditemukan' };
+      const ifMap = rtr.network?.interfaces || {};
+      const found = new Set();
+      Object.entries(ifMap).forEach(([name, cfg]) => {
+        if (!cfg || cfg.status === 'down' || !parseIpOctets(cfg.ip)) return;
+        if (cfg.isSubInterface || /\.\d+$/.test(name) || cfg.encapsulation === 'dot1q') {
+          found.add(Number(cfg.vlan || 1));
+        }
+      });
+      const missing = reqVlans.filter((v) => !found.has(v));
+      return {
+        passed: missing.length === 0,
+        detail: missing.length === 0
+          ? `Sub-interface dot1Q VLAN ${reqVlans.join(', ')} aktif di ${rtr.name}`
+          : `Belum ada sub-interface ber-IP untuk VLAN: ${missing.join(', ')}`
+      };
+    }
+
+    if (type === 'host-gateways-valid') {
+      const entries = Array.isArray(ev.entries) ? ev.entries : [];
+      let okCount = 0;
+      for (const item of entries) {
+        const d = this._resolveLabDevice(item.key, devices);
+        if (d && String(d.network?.gateway || '').trim() === String(item.gateway || '').trim()) {
+          okCount += 1;
+        }
+      }
+      return {
+        passed: entries.length > 0 && okCount === entries.length,
+        detail: `${okCount}/${entries.length} host memiliki Default Gateway yang benar`
+      };
+    }
+
+    if (type === 'static-route-present') {
+      const rtr = ev.deviceKey ? this._resolveLabDevice(ev.deviceKey, devices) : devices.find((d) => matchesDeviceRole(d, 'router'));
+      if (!rtr) return { passed: false, detail: 'Router tidak ditemukan' };
+      const routes = Array.isArray(rtr.network?.routes) ? rtr.network.routes : [];
+      const hit = routes.find((r) =>
+        String(r.dstNetwork || '') === String(ev.dstNetwork || '0.0.0.0') &&
+        Number(r.prefix) === Number(ev.prefix ?? 0) &&
+        (!ev.gateway || String(r.gateway || '').trim() === String(ev.gateway).trim())
+      );
+      return {
+        passed: Boolean(hit),
+        detail: hit
+          ? `Route ${ev.dstNetwork}/${ev.prefix} via ${hit.gateway} aktif di ${rtr.name}`
+          : `Tambahkan route ${ev.dstNetwork}/${ev.prefix}${ev.gateway ? ` via ${ev.gateway}` : ''} di ${rtr.name}`
+      };
+    }
+
+    if (type === 'dhcp-all-clients-leased') {
+      const keys = Array.isArray(ev.clientKeys) ? ev.clientKeys : [];
+      let leased = 0;
+      for (const k of keys) {
+        const d = this._resolveLabDevice(k, devices);
+        if (!d) continue;
+        const isDhcp = d.network?.connectionMode === 'dhcp' || Boolean(d.network?.dhcp?.clientEnabled);
+        const ipOk = ev.cidr ? ipInCidr(d.network?.ip, ev.cidr) : Boolean(parseIpOctets(d.network?.ip));
+        if (isDhcp && ipOk) leased += 1;
+      }
+      return {
+        passed: keys.length > 0 && leased === keys.length,
+        detail: `${leased}/${keys.length} klien sudah mendapat IP DHCP`
+      };
+    }
+
+    if (type === 'http-service-enabled') {
+      const srv = ev.deviceKey ? this._resolveLabDevice(ev.deviceKey, devices) : devices.find((d) => String(d.type || '').toLowerCase() === 'server');
+      const ok = Boolean(srv && srv.network?.services?.http?.enabled === true);
+      return {
+        passed: ok,
+        detail: ok ? `HTTP Server aktif pada ${srv.name}` : 'Aktifkan HTTP Server di tab Services -> HTTP'
+      };
+    }
+
+    if (type === 'dns-record-present') {
+      const srv = ev.deviceKey ? this._resolveLabDevice(ev.deviceKey, devices) : devices.find((d) => d.network?.services?.dns?.enabled);
+      const dns = srv?.network?.services?.dns;
+      const targetDom = String(ev.domain || '').toLowerCase();
+      const rec = (dns?.enabled && Array.isArray(dns.records))
+        ? dns.records.find((r) => String(r.domain || '').toLowerCase() === targetDom && (!ev.ip || String(r.ip || '').trim() === String(ev.ip).trim()))
+        : null;
+      return {
+        passed: Boolean(rec),
+        detail: rec
+          ? `DNS ON & record ${rec.domain} -> ${rec.ip} terdaftar`
+          : `Aktifkan DNS & tambah A Record ${targetDom}${ev.ip ? ` -> ${ev.ip}` : ''}`
+      };
+    }
+
+    if (type === 'http-browse-success') {
+      const src = this._resolveLabDevice(ev.fromKey, devices);
+      if (!src) return { passed: false, detail: 'Perangkat browser tidak ditemukan' };
+      const urls = Array.isArray(ev.urls) ? ev.urls : (ev.url ? [ev.url] : []);
+      const sim = this.getSimulator?.();
+      if (!sim?.simulateWebRequest || urls.length === 0) return { passed: false, detail: 'Buka URL di Web Browser' };
+      const failed = [];
+      for (const u of urls) {
+        const res = sim.simulateWebRequest(src.id, u);
+        if (!res?.success) failed.push(`${u} (${res?.code || 'gagal'})`);
+      }
+      return {
+        passed: failed.length === 0,
+        detail: failed.length === 0
+          ? `Browser ${src.name} sukses membuka ${urls.join(' & ')} (200 OK)`
+          : `Belum bisa diakses: ${failed.join(', ')}`
+      };
+    }
+
+    if (type === 'wireless-client-associated') {
+      const keys = Array.isArray(ev.clientKeys) ? ev.clientKeys : [];
+      const sim = this.getSimulator?.();
+      const graph = sim?.buildAdjacencyGraph?.();
+      let okCount = 0;
+      for (const k of keys) {
+        const cli = this._resolveLabDevice(k, devices);
+        if (!cli) continue;
+        const hasWifiEdge = graph
+          ? (graph.get(cli.id) || []).some((e) => e.medium === 'wireless' || e.cableCategory === 'wireless-link')
+          : connections.some((c) => (c.source === cli.id || c.destination === cli.id) && (c.type === 'wireless' || c.cableCategory === 'wireless-link'));
+        const dhcpOk = !ev.requireDhcp || Boolean(parseIpOctets(cli.network?.ip));
+        if (hasWifiEdge && dhcpOk) okCount += 1;
+      }
+      return {
+        passed: keys.length > 0 && okCount === keys.length,
+        detail: `${okCount}/${keys.length} klien Wi-Fi terhubung${ev.requireDhcp ? ' & ber-IP DHCP' : ''}`
       };
     }
 
@@ -699,6 +1118,7 @@ export class JobsheetEngine {
     eventBus.on('connection:updated', reEval);
     eventBus.on('connection:deleted', reEval);
     eventBus.on('simulator:config-updated', reEval);
+    eventBus.on('simulator:wifi-connected', reEval);
     eventBus.on('simulator:dhcp-lease', ({ deviceId } = {}) => {
       this.recordDhcpLease(deviceId);
     });

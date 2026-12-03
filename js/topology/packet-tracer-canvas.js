@@ -12,7 +12,7 @@ import { stateManager } from '../core/state-manager.js';
 import { themeManager } from '../core/theme-manager.js';
 import { DEVICE_CATEGORIES } from '../devices/device-library.js';
 import { getDeviceIconImage, getDefaultIconForType } from '../devices/device-icon-factory.js';
-import { getCableDefByCategory } from '../connections/cable-library.js';
+import { getCableDefByCategory, evaluateUtpWiringCompatibility } from '../connections/cable-library.js';
 import { escapeHtml, uiIcon } from '../utils/helpers.js';
 
 export const TOPOLOGY_CURSORS = {
@@ -228,6 +228,19 @@ export function computeLinkLightStates(cable, sourceDev, destDev, simulator = nu
     return { srcState: 'down', dstState: 'down', srcColor: palette.down, dstColor: palette.down, reason: 'Kabel terputus / non-aktif' };
   }
 
+  const wiringCheck = evaluateUtpWiringCompatibility(cable, sourceDev, destDev);
+  if (!wiringCheck.ok) {
+    return {
+      srcState: 'down',
+      dstState: 'down',
+      srcColor: palette.down,
+      dstColor: palette.down,
+      wiringMismatch: true,
+      expectedWiring: wiringCheck.expected,
+      reason: wiringCheck.reason
+    };
+  }
+
   const srcPort = cable.details?.portSource || '';
   const dstPort = cable.details?.portDestination || '';
   const srcIf = simulator?.getEffectiveInterfaceConfig?.(sourceDev, srcPort);
@@ -335,9 +348,11 @@ export class PacketTracerTopologyEngine {
         <button type="button" class="pt-topo-btn" data-pt-tool="manual-cable" title="Kabel Manual + Pilih Port (C)">
           ${uiIcon('cable', 13)} <span>Kabel Manual</span>
         </button>
-        <select id="pt-topo-cable-cat" class="pt-topo-select" title="Media Kabel Manual">
-          <option value="cat6" selected>UTP Cat6</option>
-          <option value="cat5e">UTP Cat5e</option>
+        <select id="pt-topo-cable-cat" class="pt-topo-select" title="Media &amp; Tipe Kabel Manual">
+          <option value="utp-straight">UTP Straight-Through</option>
+          <option value="utp-cross">UTP Crossover</option>
+          <option value="cat6" selected>UTP Cat6 (Auto)</option>
+          <option value="cat5e">UTP Cat5e (Auto)</option>
           <option value="fiber-sm">Fiber SM</option>
           <option value="fiber-mm">Fiber MM</option>
           <option value="wireless-link">Wireless Wi-Fi</option>
@@ -739,18 +754,27 @@ export class PacketTracerTopologyEngine {
 
   _createTopologyCable(srcDev, dstDev, { type, cableCategory, portSource, portDestination }) {
     if (!this.cableManager) return null;
+    const resolvedCat = cableCategory || 'cat6';
+    const utpWiring = resolvedCat === 'utp-straight'
+      ? 'straight'
+      : (resolvedCat === 'utp-cross' ? 'cross' : 'auto');
     const cable = this.cableManager.addConnection({
       name: `${srcDev.name} (${portSource || '-'}) <-> ${dstDev.name} (${portDestination || '-'})`,
       source: srcDev.id,
       destination: dstDev.id,
       type: type || 'ethernet',
-      cableCategory: cableCategory || 'cat6',
+      cableCategory: resolvedCat,
       status: 'active',
       details: {
         portSource: portSource || '',
-        portDestination: portDestination || ''
+        portDestination: portDestination || '',
+        utpWiring
       }
     });
+    const wiringCheck = evaluateUtpWiringCompatibility(cable, srcDev, dstDev);
+    if (!wiringCheck.ok) {
+      this.updateHint(wiringCheck.reason);
+    }
     this.requestRender();
     return cable;
   }
@@ -843,6 +867,9 @@ export class PacketTracerTopologyEngine {
       <span class="pt-node-quick-title" title="${escapeHtml(dev.name)}">${escapeHtml(dev.name)}</span>
       <button type="button" class="pt-topo-btn" data-pt-quick-tab="cli">${uiIcon('terminal', 12)} <span>Terminal</span></button>
       <button type="button" class="pt-topo-btn" data-pt-quick-tab="config">${uiIcon('sliders', 12)} <span>Config</span></button>
+      ${['server', 'isp', 'cloud'].includes(devType) || dev.slotId === 'pt-server'
+        ? `<button type="button" class="pt-topo-btn" data-pt-quick-tab="services">${uiIcon('server', 12)} <span>Services</span></button>`
+        : ''}
       <button type="button" class="pt-topo-btn" data-pt-quick-tab="physical">${uiIcon('cpu', 12)} <span>Physical</span></button>
       ${['pc', 'computer', 'laptop', 'server', 'nvr'].includes(devType)
         ? `<button type="button" class="pt-topo-btn" data-pt-quick-tab="desktop">${uiIcon('monitor', 12)} <span>Desktop</span></button>`
@@ -1209,12 +1236,21 @@ export class PacketTracerTopologyEngine {
       } else {
         ctx.save();
         ctx.beginPath();
+        if (Array.isArray(catDef.dash) && catDef.dash.length > 0) {
+          ctx.setLineDash(catDef.dash);
+        }
         ctx.moveTo(p1.x, p1.y);
         ctx.lineTo(p2.x, p2.y);
         ctx.lineWidth = isSelectedCable ? 4 : 2.5;
         ctx.strokeStyle = linkColor;
         ctx.stroke();
+        ctx.setLineDash([]);
         ctx.restore();
+        if (lightInfo.wiringMismatch && this.showPortLabels) {
+          const midX = (p1.x + p2.x) * 0.5;
+          const midY = (p1.y + p2.y) * 0.5;
+          this._drawMiniPill(ctx, midX, midY - 12, lightInfo.expectedWiring === 'cross' ? 'Butuh Cross!' : 'Butuh Straight!');
+        }
       }
 
       // Link Lights near both endpoints

@@ -8,7 +8,14 @@
 import { eventBus } from '../core/event-bus.js';
 import { stateManager } from '../core/state-manager.js';
 import { escapeHtml, uiIcon } from '../utils/helpers.js';
-import { prefixToSubnetMask } from '../simulation/network-simulator.js';
+import {
+  prefixToSubnetMask,
+  parseVlanList,
+  isRouterDevice,
+  isSwitchDevice,
+  isApDevice,
+  isIspDevice
+} from '../simulation/network-simulator.js';
 
 export class PtDeviceWindow {
   /**
@@ -36,8 +43,9 @@ export class PtDeviceWindow {
     this.getJobsheetEngine = getJobsheetEngine;
 
     this.activeDeviceId = null;
-    this.activeTab = 'config'; // 'physical' | 'config' | 'cli' | 'desktop'
-    this.desktopApp = 'ipconfig'; // 'ipconfig' | 'cmd' | 'ping'
+    this.activeTab = 'config'; // 'physical' | 'config' | 'services' | 'cli' | 'desktop'
+    this.activeServiceTab = 'http'; // 'http' | 'dns' | 'dhcp'
+    this.desktopApp = 'ipconfig'; // 'ipconfig' | 'browser' | 'wireless' | 'cmd' | 'ping'
     this._phoneStateByDevice = new Map(); // deviceId -> { screen, url, lastWebRes, lastPingRes, dhcpStatus, toast }
     this.isOpen = false;
     this.backdropEl = null;
@@ -115,6 +123,16 @@ export class PtDeviceWindow {
     return ['pc', 'computer', 'workstation', 'laptop', 'smartphone', 'server', 'nvr'].includes(t) || c === 'end-device' || c === 'enddevice';
   }
 
+  _hasServicesTab(dev) {
+    const t = String(dev?.type || '').toLowerCase();
+    return t === 'server' || dev?.slotId === 'pt-server' || isIspDevice(dev);
+  }
+
+  _hasWirelessPort(dev) {
+    const ports = this.simulator?.getDevicePortList?.(dev) || dev?.ports || [];
+    return ports.some((p) => String(p?.type || '').toLowerCase() === 'wireless' || /^wlan/i.test(p?.name || ''));
+  }
+
   /**
    * Open the Packet Tracer Device Window for a specific device and tab/screen.
    * For Smartphone devices, always opens the Touchscreen LCD Smartphone Simulator
@@ -149,12 +167,12 @@ export class PtDeviceWindow {
       }
       pState.toast = '';
       this.activeTab = 'phone';
-    } else if (preferredTab && ['physical', 'config', 'cli', 'desktop'].includes(preferredTab)) {
+    } else if (preferredTab && ['physical', 'config', 'services', 'cli', 'desktop'].includes(preferredTab)) {
       this.activeTab = preferredTab;
     } else {
       this.activeTab = String(dev?.type || '').toLowerCase() === 'bts'
         ? 'config'
-        : (this._isEndHost(dev) ? 'desktop' : 'cli');
+        : (this._hasServicesTab(dev) ? 'services' : (this._isEndHost(dev) ? 'desktop' : 'cli'));
     }
 
     this.isOpen = true;
@@ -176,7 +194,7 @@ export class PtDeviceWindow {
   }
 
   setActiveTab(tab) {
-    if (!['physical', 'config', 'cli', 'desktop'].includes(tab)) return;
+    if (!['physical', 'config', 'services', 'cli', 'desktop'].includes(tab)) return;
     this.activeTab = tab;
     this.render();
   }
@@ -199,6 +217,10 @@ export class PtDeviceWindow {
 
     const isOnline = dev.status !== 'offline';
     const isEndHost = this._isEndHost(dev);
+    const hasServices = this._hasServicesTab(dev);
+    if (this.activeTab === 'services' && !hasServices) {
+      this.activeTab = 'config';
+    }
 
     card.innerHTML = `
       <div class="pt-dw-header">
@@ -215,6 +237,7 @@ export class PtDeviceWindow {
       <div class="pt-dw-tabs" role="tablist">
         <button type="button" class="pt-dw-tab ${this.activeTab === 'physical' ? 'active' : ''}" data-pt-dw-tab="physical">${uiIcon('cpu', 13)} <span>Physical</span></button>
         <button type="button" class="pt-dw-tab ${this.activeTab === 'config' ? 'active' : ''}" data-pt-dw-tab="config">${uiIcon('sliders', 13)} <span>Config</span></button>
+        ${hasServices ? `<button type="button" class="pt-dw-tab ${this.activeTab === 'services' ? 'active' : ''}" data-pt-dw-tab="services">${uiIcon('server', 13)} <span>Services</span></button>` : ''}
         <button type="button" class="pt-dw-tab ${this.activeTab === 'cli' ? 'active' : ''}" data-pt-dw-tab="cli">${uiIcon('terminal', 13)} <span>CLI</span></button>
         ${isEndHost ? `<button type="button" class="pt-dw-tab ${this.activeTab === 'desktop' ? 'active' : ''}" data-pt-dw-tab="desktop">${uiIcon('monitor', 13)} <span>Desktop</span></button>` : ''}
       </div>
@@ -230,6 +253,7 @@ export class PtDeviceWindow {
     const bodyEl = card.querySelector('#pt-dw-body');
     if (this.activeTab === 'physical') this._renderPhysicalTab(bodyEl, dev);
     else if (this.activeTab === 'config') this._renderConfigTab(bodyEl, dev);
+    else if (this.activeTab === 'services') this._renderServicesTab(bodyEl, dev);
     else if (this.activeTab === 'cli') this.renderTerminalMount(bodyEl, dev);
     else if (this.activeTab === 'desktop') this._renderDesktopTab(bodyEl, dev);
   }
@@ -309,9 +333,17 @@ export class PtDeviceWindow {
   _renderConfigTab(hostEl, dev) {
     const ports = this.simulator?.getDevicePortList?.(dev) || [];
     const curPort = ports[0]?.name || 'ether1';
+    const isRouter = isRouterDevice(dev);
+    const isSwitch = isSwitchDevice(dev);
+    const isAp = isApDevice(dev);
+    const isBts = String(dev.type || '').toLowerCase() === 'bts';
+
     const ifRows = ports.map((p) => {
       const cfg = this.simulator?.getEffectiveInterfaceConfig?.(dev, p.name) || {};
       const isUp = cfg.status !== 'down';
+      const allowedStr = Array.isArray(cfg.allowedVlans) && cfg.allowedVlans.length > 0
+        ? cfg.allowedVlans.join(',')
+        : String(cfg.vlan || 1);
       return `
         <div class="pt-dw-card" data-cfg-iface="${escapeHtml(p.name)}" style="padding:10px;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
@@ -331,14 +363,15 @@ export class PtDeviceWindow {
               <input type="text" class="pt-cfg-if-mask" value="${escapeHtml(cfg.subnet || prefixToSubnetMask(cfg.prefix ?? 24))}" placeholder="255.255.255.0">
             </label>
             <label class="pt-dw-field">
-              <span>Mode &amp; VLAN</span>
+              <span>Mode &amp; VLAN${isSwitch ? ' / Allowed Trunk' : ''}</span>
               <div style="display:flex;gap:5px;">
                 <select class="pt-cfg-if-mode" style="flex:1;">
                   <option value="routed" ${cfg.mode === 'routed' ? 'selected' : ''}>Routed</option>
                   <option value="access" ${cfg.mode === 'access' ? 'selected' : ''}>Access</option>
                   <option value="trunk" ${cfg.mode === 'trunk' ? 'selected' : ''}>Trunk</option>
                 </select>
-                <input type="number" class="pt-cfg-if-vlan" min="1" max="4094" value="${Number(cfg.vlan || dev.network?.vlan || 1)}" style="width:72px;">
+                <input type="number" class="pt-cfg-if-vlan" min="1" max="4094" value="${Number(cfg.vlan || dev.network?.vlan || 1)}" title="VLAN ID (Access/Native)" style="width:64px;">
+                <input type="text" class="pt-cfg-if-allowed" value="${escapeHtml(allowedStr)}" placeholder="10,20" title="Daftar Allowed VLAN saat Mode Trunk (mis. 10,20)" style="width:76px;${cfg.mode === 'trunk' ? '' : 'opacity:0.6;'}">
               </div>
             </label>
           </div>
@@ -346,7 +379,146 @@ export class PtDeviceWindow {
       `;
     }).join('');
 
-    const isBts = String(dev.type || '').toLowerCase() === 'bts';
+    // Access Point Wi-Fi Settings Card (SSID, Open/WPA2, Password, Channel)
+    let apWifiCardHtml = '';
+    if (isAp) {
+      const w = dev.network?.wireless || {};
+      const apOn = w.enabled !== false && dev.wirelessCoverage?.enabled !== false;
+      const apSsid = w.ssid || dev.wirelessCoverage?.ssid || dev.name || 'WiFi-Sekolah';
+      const apSec = w.security || 'open';
+      const apPass = w.password || '';
+      const apCh = Number(w.channel || 6);
+      apWifiCardHtml = `
+        <div class="pt-dw-card" style="border-color:rgba(6,182,212,0.45);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <strong style="font-size:12.5px;display:inline-flex;align-items:center;gap:6px;">${uiIcon('wifi', 14)} Pengaturan Wi-Fi Access Point</strong>
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;cursor:pointer;">
+              <input type="checkbox" id="pt-ap-wifi-on" ${apOn ? 'checked' : ''} style="accent-color:var(--accent-blue);">
+              <span>Radio Wi-Fi ON</span>
+            </label>
+          </div>
+          <div class="pt-dw-grid">
+            <label class="pt-dw-field">
+              <span>Nama SSID</span>
+              <input type="text" id="pt-ap-ssid" value="${escapeHtml(apSsid)}" placeholder="WiFi-Sekolah">
+            </label>
+            <label class="pt-dw-field">
+              <span>Keamanan Wi-Fi</span>
+              <select id="pt-ap-sec">
+                <option value="open" ${apSec !== 'wpa2' ? 'selected' : ''}>Open (Tanpa Password)</option>
+                <option value="wpa2" ${apSec === 'wpa2' ? 'selected' : ''}>WPA2-PSK (Password)</option>
+              </select>
+            </label>
+            <label class="pt-dw-field">
+              <span>Password WPA2</span>
+              <input type="text" id="pt-ap-pass" value="${escapeHtml(apPass)}" placeholder="minimal 8 karakter">
+            </label>
+            <label class="pt-dw-field">
+              <span>Channel Radio</span>
+              <select id="pt-ap-ch">
+                ${[1, 6, 11, 36, 44].map((ch) => `<option value="${ch}" ${apCh === ch ? 'selected' : ''}>Ch ${ch}</option>`).join('')}
+              </select>
+            </label>
+          </div>
+          <div style="display:flex;justify-content:flex-end;">
+            <button type="button" id="pt-ap-wifi-save" class="btn btn-primary btn-sm">${uiIcon('save', 12)} Simpan Wi-Fi AP</button>
+          </div>
+        </div>
+      `;
+    }
+
+    // Router Advanced Cards: Sub-Interface VLAN (Router-on-a-Stick), Static Routes, NAT Masquerade
+    let routerToolsHtml = '';
+    if (isRouter) {
+      const explicitMap = this.simulator?.getDeviceInterfacesMap?.(dev) || {};
+      const subIfEntries = Object.entries(explicitMap).filter(([name, cfg]) => cfg?.isSubInterface || /\.\d+$/.test(name));
+      const routes = Array.isArray(dev.network?.routes) ? dev.network.routes : [];
+      const natOn = Boolean(dev.network?.nat?.masquerade);
+      const natOut = dev.network?.nat?.outInterface || ports[0]?.name || 'ether1';
+      const portOpts = ports.map((p) => `<option value="${escapeHtml(p.name)}" ${p.name === natOut ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('');
+
+      routerToolsHtml = `
+        <div class="pt-dw-card" style="border-color:rgba(37,99,235,0.35);">
+          <div style="font-size:12.5px;font-weight:700;">Sub-Interface VLAN (Router-on-a-Stick / dot1Q)</div>
+          <div style="display:flex;flex-direction:column;gap:5px;">
+            ${subIfEntries.length > 0 ? subIfEntries.map(([name, c]) => `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;background:var(--bg-secondary);border:1px solid var(--border-color);font-size:11px;font-family:var(--font-mono);">
+                <span><strong>${escapeHtml(name)}</strong> &bull; dot1Q VLAN ${Number(c.vlan || 1)} &bull; ${escapeHtml(c.ip || 'unassigned')}/${Number(c.prefix ?? 24)}</span>
+                <button type="button" class="btn btn-secondary btn-sm" data-del-subif="${escapeHtml(name)}" style="padding:2px 7px;font-size:10px;">Hapus</button>
+              </div>
+            `).join('') : '<div style="font-size:11px;color:var(--text-muted);">Belum ada sub-interface. Tambahkan di bawah untuk Inter-VLAN Routing (mis. VLAN 10 &amp; 20).</div>'}
+          </div>
+          <div class="pt-dw-grid">
+            <label class="pt-dw-field">
+              <span>Port Induk (Trunk)</span>
+              <select id="pt-subif-parent">${ports.map((p) => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)}</option>`).join('')}</select>
+            </label>
+            <label class="pt-dw-field">
+              <span>VLAN ID (dot1Q)</span>
+              <input type="number" id="pt-subif-vlan" min="1" max="4094" value="10">
+            </label>
+            <label class="pt-dw-field">
+              <span>IP Gateway VLAN</span>
+              <input type="text" id="pt-subif-ip" placeholder="192.168.10.1">
+            </label>
+            <label class="pt-dw-field">
+              <span>Subnet Mask</span>
+              <input type="text" id="pt-subif-mask" value="255.255.255.0">
+            </label>
+          </div>
+          <div style="display:flex;justify-content:flex-end;">
+            <button type="button" id="pt-subif-add-btn" class="btn btn-primary btn-sm">${uiIcon('plus', 12)} Tambah Sub-Interface</button>
+          </div>
+        </div>
+
+        <div class="pt-dw-card">
+          <div style="font-size:12.5px;font-weight:700;">Static &amp; Default Routing (ip route)</div>
+          <div style="display:flex;flex-direction:column;gap:5px;">
+            ${routes.length > 0 ? routes.map((r, idx) => `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;background:var(--bg-secondary);border:1px solid var(--border-color);font-size:11px;font-family:var(--font-mono);">
+                <span>${escapeHtml(r.dstNetwork)}/${Number(r.prefix)} &rarr; via ${escapeHtml(r.gateway)}</span>
+                <button type="button" class="btn btn-secondary btn-sm" data-del-route="${idx}" style="padding:2px 7px;font-size:10px;">Hapus</button>
+              </div>
+            `).join('') : '<div style="font-size:11px;color:var(--text-muted);">Belum ada static route. Tambahkan 0.0.0.0/0 untuk Default Route ke ISP atau subnet tujuan.</div>'}
+          </div>
+          <div class="pt-dw-grid">
+            <label class="pt-dw-field">
+              <span>Network Tujuan</span>
+              <input type="text" id="pt-rt-dst" placeholder="192.168.99.0 atau 0.0.0.0">
+            </label>
+            <label class="pt-dw-field">
+              <span>Prefix (/CIDR)</span>
+              <input type="number" id="pt-rt-prefix" min="0" max="32" value="24">
+            </label>
+            <label class="pt-dw-field">
+              <span>Next-Hop Gateway</span>
+              <input type="text" id="pt-rt-gw" placeholder="10.0.0.2">
+            </label>
+          </div>
+          <div style="display:flex;justify-content:flex-end;">
+            <button type="button" id="pt-rt-add-btn" class="btn btn-primary btn-sm">${uiIcon('plus', 12)} Tambah Static Route</button>
+          </div>
+        </div>
+
+        <div class="pt-dw-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <div>
+              <div style="font-size:12.5px;font-weight:700;">NAT Masquerade / Overload (Internet WAN)</div>
+              <div style="font-size:11px;color:var(--text-muted);">Aktifkan agar IP privat LAN dapat keluar ke jaringan publik / ISP.</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;cursor:pointer;">
+                <input type="checkbox" id="pt-nat-enabled" ${natOn ? 'checked' : ''} style="accent-color:var(--accent-blue);">
+                <span>NAT Aktif</span>
+              </label>
+              <select id="pt-nat-out-if" style="height:28px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);font-size:11px;padding:0 6px;">${portOpts}</select>
+              <button type="button" id="pt-nat-save-btn" class="btn btn-primary btn-sm">Terapkan NAT</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
     let btsCardHtml = '';
     if (isBts) {
       const allDevs = this.deviceManager?.getAllDevices?.() || [];
@@ -381,6 +553,7 @@ export class PtDeviceWindow {
 
     hostEl.innerHTML = `
       ${btsCardHtml}
+      ${apWifiCardHtml}
       <div class="pt-dw-card">
         <div style="font-size:12.5px;font-weight:700;">Identitas &amp; Global Routing</div>
         <div class="pt-dw-grid">
@@ -402,8 +575,62 @@ export class PtDeviceWindow {
         </div>
       </div>
 
+      ${routerToolsHtml}
       ${ifRows || `<div class="pt-dw-card"><span style="font-size:11px;color:var(--text-muted);">Port default: ${escapeHtml(curPort)}</span></div>`}
     `;
+
+    // Bind AP Wi-Fi Save
+    hostEl.querySelector('#pt-ap-wifi-save')?.addEventListener('click', () => {
+      this.simulator?.configureAccessPointWifi?.(dev.id, {
+        enabled: Boolean(hostEl.querySelector('#pt-ap-wifi-on')?.checked),
+        ssid: hostEl.querySelector('#pt-ap-ssid')?.value?.trim() || dev.name,
+        security: hostEl.querySelector('#pt-ap-sec')?.value || 'open',
+        password: hostEl.querySelector('#pt-ap-pass')?.value || '',
+        channel: Number(hostEl.querySelector('#pt-ap-ch')?.value || 6)
+      });
+      this.render();
+    });
+
+    // Bind Router Sub-Interface Add / Delete
+    hostEl.querySelector('#pt-subif-add-btn')?.addEventListener('click', () => {
+      const parent = hostEl.querySelector('#pt-subif-parent')?.value || curPort;
+      const vid = Math.max(1, Math.min(4094, Number(hostEl.querySelector('#pt-subif-vlan')?.value || 10)));
+      const ip = hostEl.querySelector('#pt-subif-ip')?.value?.trim() || '';
+      const subnet = hostEl.querySelector('#pt-subif-mask')?.value?.trim() || '255.255.255.0';
+      this.simulator?.createSubInterface?.(dev.id, parent, vid, { ip, subnet, status: 'up' });
+      this.render();
+    });
+    hostEl.querySelectorAll('[data-del-subif]')?.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.simulator?.deleteSubInterface?.(dev.id, btn.getAttribute('data-del-subif'));
+        this.render();
+      });
+    });
+
+    // Bind Router Static Route Add / Delete
+    hostEl.querySelector('#pt-rt-add-btn')?.addEventListener('click', () => {
+      const dstNetwork = hostEl.querySelector('#pt-rt-dst')?.value?.trim() || '0.0.0.0';
+      const prefix = Number(hostEl.querySelector('#pt-rt-prefix')?.value ?? 24);
+      const gateway = hostEl.querySelector('#pt-rt-gw')?.value?.trim() || '';
+      if (gateway) {
+        this.simulator?.addStaticRoute?.(dev.id, { dstNetwork, prefix, gateway });
+        this.render();
+      }
+    });
+    hostEl.querySelectorAll('[data-del-route]')?.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.simulator?.removeStaticRoute?.(dev.id, Number(btn.getAttribute('data-del-route')));
+        this.render();
+      });
+    });
+
+    // Bind Router NAT Masquerade
+    hostEl.querySelector('#pt-nat-save-btn')?.addEventListener('click', () => {
+      const enabled = Boolean(hostEl.querySelector('#pt-nat-enabled')?.checked);
+      const outIf = hostEl.querySelector('#pt-nat-out-if')?.value || curPort;
+      this.simulator?.setNatMasquerade?.(dev.id, outIf, enabled);
+      this.render();
+    });
 
     hostEl.querySelector('#pt-bts-autoconnect-phones')?.addEventListener('click', () => {
       const allDevs = this.deviceManager?.getAllDevices?.() || [];
@@ -452,15 +679,215 @@ export class PtDeviceWindow {
         const up = Boolean(row.querySelector('.pt-cfg-if-up')?.checked);
         const mode = row.querySelector('.pt-cfg-if-mode')?.value || 'routed';
         const vlan = Math.max(1, Math.min(4094, Number(row.querySelector('.pt-cfg-if-vlan')?.value || 1)));
+        const allowedRaw = row.querySelector('.pt-cfg-if-allowed')?.value?.trim() || '';
+        const allowedVlans = mode === 'trunk' ? (parseVlanList(allowedRaw).length > 0 ? parseVlanList(allowedRaw) : [vlan]) : [vlan];
         this.simulator?.setInterfaceConfig?.(dev.id, ifName, {
           ip,
           subnet,
           status: up ? 'up' : 'down',
           mode,
-          vlan
+          vlan,
+          allowedVlans
         });
       });
 
+      this.render();
+    });
+  }
+
+  /**
+   * Cisco Packet Tracer-style Services Tab for Server & ISP devices:
+   * HTTP/Web Server, DNS Server (Custom A/CNAME Records), and DHCP Server Pool.
+   */
+  _renderServicesTab(hostEl, dev) {
+    const svcs = this.simulator?.getDeviceServices?.(dev) || { http: { enabled: true, title: '', htmlContent: '' }, dns: { enabled: false, records: [] } };
+    const ports = this.simulator?.getDevicePortList?.(dev) || [{ name: 'eth0' }];
+    const defaultPort = ports[0]?.name || 'eth0';
+    const dhcpServers = dev.network?.dhcp?.servers || {};
+    const curDhcpPort = Object.keys(dhcpServers)[0] || defaultPort;
+    const curPool = dhcpServers[curDhcpPort] || { enabled: false, poolStart: '192.168.10.100', poolEnd: '192.168.10.200', gateway: dev.network?.gateway || dev.network?.ip || '192.168.10.1', dns: dev.network?.ip || '192.168.99.10', prefix: 24 };
+
+    let paneHtml = '';
+    if (this.activeServiceTab === 'dns') {
+      paneHtml = `
+        <div class="pt-dw-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div>
+              <strong style="font-size:12.5px;">DNS Server (Resolusi Domain)</strong>
+              <div style="font-size:11px;color:var(--text-muted);">Terjemahkan nama domain (mis. www.sekolah.local) ke alamat IPv4 Web Server.</div>
+            </div>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;cursor:pointer;">
+              <input type="checkbox" id="pt-svc-dns-on" ${svcs.dns.enabled ? 'checked' : ''} style="accent-color:var(--accent-blue);">
+              <span>${svcs.dns.enabled ? 'DNS ON' : 'DNS OFF'}</span>
+            </label>
+          </div>
+          <div class="pt-dw-grid">
+            <label class="pt-dw-field">
+              <span>Nama Domain</span>
+              <input type="text" id="pt-svc-dns-domain" placeholder="www.sekolah.local">
+            </label>
+            <label class="pt-dw-field">
+              <span>Tipe Record</span>
+              <select id="pt-svc-dns-type">
+                <option value="A">A Record (IPv4)</option>
+                <option value="CNAME">CNAME (Alias)</option>
+              </select>
+            </label>
+            <label class="pt-dw-field">
+              <span>Alamat IP / Target</span>
+              <input type="text" id="pt-svc-dns-ip" value="${escapeHtml(dev.network?.ip || '')}" placeholder="192.168.99.10">
+            </label>
+          </div>
+          <div style="display:flex;justify-content:flex-end;">
+            <button type="button" id="pt-svc-dns-add" class="btn btn-primary btn-sm">${uiIcon('plus', 12)} Tambah Record DNS</button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:5px;margin-top:4px;">
+            ${svcs.dns.records.length > 0 ? svcs.dns.records.map((r, idx) => `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 9px;border-radius:6px;background:var(--bg-secondary);border:1px solid var(--border-color);font-size:11.5px;font-family:var(--font-mono);">
+                <span><strong>${escapeHtml(r.domain)}</strong> &bull; <span style="color:var(--accent-blue);">${escapeHtml(r.type)}</span> &rarr; ${escapeHtml(r.ip)}</span>
+                <button type="button" class="btn btn-secondary btn-sm" data-del-dns="${idx}" style="padding:2px 7px;font-size:10px;">Hapus</button>
+              </div>
+            `).join('') : '<div style="font-size:11px;color:var(--text-muted);">Belum ada DNS record terdaftar.</div>'}
+          </div>
+        </div>
+      `;
+    } else if (this.activeServiceTab === 'dhcp') {
+      paneHtml = `
+        <div class="pt-dw-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div>
+              <strong style="font-size:12.5px;">DHCP Server Pool</strong>
+              <div style="font-size:11px;color:var(--text-muted);">Bagikan IPv4, Subnet, Gateway, dan DNS otomatis ke seluruh klien (DORA).</div>
+            </div>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;cursor:pointer;">
+              <input type="checkbox" id="pt-svc-dhcp-on" ${curPool.enabled ? 'checked' : ''} style="accent-color:var(--accent-blue);">
+              <span>${curPool.enabled ? 'DHCP ON' : 'DHCP OFF'}</span>
+            </label>
+          </div>
+          <div class="pt-dw-grid">
+            <label class="pt-dw-field">
+              <span>Interface</span>
+              <select id="pt-svc-dhcp-if">${ports.map((p) => `<option value="${escapeHtml(p.name)}" ${p.name === curDhcpPort ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}</select>
+            </label>
+            <label class="pt-dw-field">
+              <span>Start IP Pool</span>
+              <input type="text" id="pt-svc-dhcp-start" value="${escapeHtml(curPool.poolStart || '')}" placeholder="192.168.10.100">
+            </label>
+            <label class="pt-dw-field">
+              <span>End IP Pool</span>
+              <input type="text" id="pt-svc-dhcp-end" value="${escapeHtml(curPool.poolEnd || '')}" placeholder="192.168.10.200">
+            </label>
+            <label class="pt-dw-field">
+              <span>Default Gateway</span>
+              <input type="text" id="pt-svc-dhcp-gw" value="${escapeHtml(curPool.gateway || '')}" placeholder="192.168.10.1">
+            </label>
+            <label class="pt-dw-field">
+              <span>DNS Server</span>
+              <input type="text" id="pt-svc-dhcp-dns" value="${escapeHtml(curPool.dns || '')}" placeholder="192.168.99.10">
+            </label>
+            <label class="pt-dw-field">
+              <span>Prefix (/CIDR)</span>
+              <input type="number" id="pt-svc-dhcp-prefix" min="8" max="30" value="${Number(curPool.prefix ?? 24)}">
+            </label>
+          </div>
+          <div style="display:flex;justify-content:flex-end;">
+            <button type="button" id="pt-svc-dhcp-save" class="btn btn-primary btn-sm">${uiIcon('save', 12)} Simpan DHCP Pool</button>
+          </div>
+        </div>
+      `;
+    } else {
+      paneHtml = `
+        <div class="pt-dw-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div>
+              <strong style="font-size:12.5px;">HTTP / Web Server (Port 80 / 443)</strong>
+              <div style="font-size:11px;color:var(--text-muted);">Halaman web yang ditampilkan saat diakses dari Web Browser PC, Laptop, atau Smartphone.</div>
+            </div>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;cursor:pointer;">
+              <input type="checkbox" id="pt-svc-http-on" ${svcs.http.enabled ? 'checked' : ''} style="accent-color:var(--accent-blue);">
+              <span>${svcs.http.enabled ? 'HTTP ON' : 'HTTP OFF'}</span>
+            </label>
+          </div>
+          <label class="pt-dw-field">
+            <span>Judul Situs Web</span>
+            <input type="text" id="pt-svc-http-title" value="${escapeHtml(svcs.http.title)}" placeholder="Portal Sekolah Lokal">
+          </label>
+          <label class="pt-dw-field">
+            <span>Konten Halaman (HTML / Teks)</span>
+            <textarea id="pt-svc-http-html" rows="4" style="width:100%;padding:7px 9px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);font-family:var(--font-mono);font-size:11.5px;resize:vertical;">${escapeHtml(svcs.http.htmlContent)}</textarea>
+          </label>
+          <div style="display:flex;justify-content:flex-end;">
+            <button type="button" id="pt-svc-http-save" class="btn btn-primary btn-sm">${uiIcon('save', 12)} Simpan Web Server</button>
+          </div>
+        </div>
+      `;
+    }
+
+    hostEl.innerHTML = `
+      <div class="pt-desktop-launcher" style="margin-bottom:4px;">
+        <button type="button" class="pt-desktop-app-btn ${this.activeServiceTab === 'http' ? 'active' : ''}" data-pt-svc="http">
+          ${uiIcon('globe', 16)} <span>HTTP / Web</span>
+        </button>
+        <button type="button" class="pt-desktop-app-btn ${this.activeServiceTab === 'dns' ? 'active' : ''}" data-pt-svc="dns">
+          ${uiIcon('book-open', 16)} <span>DNS (${svcs.dns.records.length})</span>
+        </button>
+        <button type="button" class="pt-desktop-app-btn ${this.activeServiceTab === 'dhcp' ? 'active' : ''}" data-pt-svc="dhcp">
+          ${uiIcon('network', 16)} <span>DHCP Server</span>
+        </button>
+      </div>
+      ${paneHtml}
+    `;
+
+    hostEl.querySelectorAll('[data-pt-svc]')?.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeServiceTab = btn.getAttribute('data-pt-svc') || 'http';
+        this.render();
+      });
+    });
+
+    hostEl.querySelector('#pt-svc-http-save')?.addEventListener('click', () => {
+      this.simulator?.setHttpService?.(dev.id, {
+        enabled: Boolean(hostEl.querySelector('#pt-svc-http-on')?.checked),
+        title: hostEl.querySelector('#pt-svc-http-title')?.value?.trim() || dev.name,
+        htmlContent: hostEl.querySelector('#pt-svc-http-html')?.value || ''
+      });
+      this.render();
+    });
+    hostEl.querySelector('#pt-svc-http-on')?.addEventListener('change', (ev) => {
+      this.simulator?.setHttpService?.(dev.id, { enabled: Boolean(ev.target.checked) });
+      this.render();
+    });
+
+    hostEl.querySelector('#pt-svc-dns-on')?.addEventListener('change', (ev) => {
+      this.simulator?.setDnsService?.(dev.id, { enabled: Boolean(ev.target.checked) });
+      this.render();
+    });
+    hostEl.querySelector('#pt-svc-dns-add')?.addEventListener('click', () => {
+      const domain = hostEl.querySelector('#pt-svc-dns-domain')?.value?.trim() || '';
+      const type = hostEl.querySelector('#pt-svc-dns-type')?.value || 'A';
+      const ip = hostEl.querySelector('#pt-svc-dns-ip')?.value?.trim() || '';
+      if (domain && ip) {
+        this.simulator?.addDnsRecord?.(dev.id, { domain, type, ip });
+        this.render();
+      }
+    });
+    hostEl.querySelectorAll('[data-del-dns]')?.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.simulator?.removeDnsRecord?.(dev.id, Number(btn.getAttribute('data-del-dns')));
+        this.render();
+      });
+    });
+
+    hostEl.querySelector('#pt-svc-dhcp-save')?.addEventListener('click', () => {
+      const iface = hostEl.querySelector('#pt-svc-dhcp-if')?.value || defaultPort;
+      this.simulator?.configureDhcpServer?.(dev.id, iface, {
+        enabled: Boolean(hostEl.querySelector('#pt-svc-dhcp-on')?.checked),
+        poolStart: hostEl.querySelector('#pt-svc-dhcp-start')?.value?.trim() || '',
+        poolEnd: hostEl.querySelector('#pt-svc-dhcp-end')?.value?.trim() || '',
+        gateway: hostEl.querySelector('#pt-svc-dhcp-gw')?.value?.trim() || '',
+        dns: hostEl.querySelector('#pt-svc-dhcp-dns')?.value?.trim() || '',
+        prefix: Number(hostEl.querySelector('#pt-svc-dhcp-prefix')?.value || 24)
+      });
       this.render();
     });
   }
@@ -782,6 +1209,8 @@ export class PtDeviceWindow {
   }
 
   _renderDesktopTab(hostEl, dev) {
+    const hasWifi = this._hasWirelessPort(dev);
+    if (this.desktopApp === 'wireless' && !hasWifi) this.desktopApp = 'ipconfig';
     hostEl.innerHTML = `
       <div class="pt-desktop-launcher">
         <button type="button" class="pt-desktop-app-btn ${this.desktopApp === 'ipconfig' ? 'active' : ''}" data-pt-desktop-app="ipconfig">
@@ -792,6 +1221,12 @@ export class PtDeviceWindow {
           ${uiIcon('globe', 18)}
           <span>Web Browser</span>
         </button>
+        ${hasWifi ? `
+          <button type="button" class="pt-desktop-app-btn ${this.desktopApp === 'wireless' ? 'active' : ''}" data-pt-desktop-app="wireless">
+            ${uiIcon('wifi', 18)}
+            <span>PC Wireless</span>
+          </button>
+        ` : ''}
         <button type="button" class="pt-desktop-app-btn ${this.desktopApp === 'cmd' ? 'active' : ''}" data-pt-desktop-app="cmd">
           ${uiIcon('terminal', 18)}
           <span>Command Prompt</span>
@@ -817,15 +1252,88 @@ export class PtDeviceWindow {
       return;
     }
 
+    if (this.desktopApp === 'wireless' && hasWifi) {
+      const pState = this._getPhoneState(dev.id);
+      const allDevs = this.deviceManager?.getAllDevices?.() || [];
+      const aps = allDevs.filter((d) => d && d.id !== dev.id && isApDevice(d));
+      const devCables = this.cableManager?.getConnectionsByDeviceId?.(dev.id) || [];
+      const wifiLink = devCables.find((c) => c && (String(c.cableCategory || '').toLowerCase() === 'wireless-link' || c.type === 'wireless')) || null;
+      const connectedApId = wifiLink ? (wifiLink.source === dev.id ? wifiLink.destination : wifiLink.source) : '';
+      const connectedAp = connectedApId ? this.deviceManager?.getDeviceById?.(connectedApId) : null;
+      const connectedSsid = connectedAp?.network?.wireless?.ssid || connectedAp?.wirelessCoverage?.ssid || dev.network?.wifi?.ssid || connectedAp?.name || '';
+
+      appHost.innerHTML = `
+        <div class="pt-dw-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div>
+              <strong style="font-size:12.5px;">PC Wireless (Wi-Fi wlan0)</strong>
+              <div style="font-size:11px;color:var(--text-muted);">
+                Status: <strong style="color:${connectedAp ? '#16a34a' : 'var(--text-muted)'};">${connectedAp ? `Terhubung ke "${escapeHtml(connectedSsid)}" (${escapeHtml(connectedAp.name)})` : 'Belum terhubung ke Access Point'}</strong>
+              </div>
+            </div>
+            ${connectedAp ? `<button type="button" id="pt-pc-wifi-disc" class="btn btn-secondary btn-sm">Putuskan Wi-Fi</button>` : ''}
+          </div>
+          ${pState.toast ? `<div style="font-size:11px;padding:6px 8px;border-radius:6px;background:var(--bg-secondary);border:1px solid var(--border-color);">${escapeHtml(pState.toast)}</div>` : ''}
+          <label class="pt-dw-field">
+            <span>Password WPA2 (isi jika Access Point terkunci)</span>
+            <input type="text" id="pt-pc-wifi-pass" value="${escapeHtml(dev.network?.wifi?.password || '')}" placeholder="Kosongkan jika AP Open">
+          </label>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            ${aps.length > 0 ? aps.map((ap) => {
+              const apW = ap.network?.wireless || {};
+              const ssid = apW.ssid || ap.wirelessCoverage?.ssid || ap.name;
+              const isWpa2 = apW.security === 'wpa2' && Boolean(apW.password);
+              const isLinked = connectedApId === ap.id;
+              return `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:7px;background:var(--bg-secondary);border:1px solid var(--border-color);font-size:11.5px;">
+                  <div>
+                    <strong>${escapeHtml(ssid)}</strong>
+                    <span style="font-size:10px;color:var(--text-muted);margin-left:6px;">${escapeHtml(ap.name)} &bull; ${isWpa2 ? 'WPA2-PSK' : 'Open'} &bull; Ch ${Number(apW.channel || 6)}</span>
+                  </div>
+                  ${isLinked
+                    ? `<span style="color:#16a34a;font-weight:700;font-size:11px;">Terhubung</span>`
+                    : `<button type="button" class="btn btn-primary btn-sm" data-pc-wifi-ap="${escapeHtml(ap.id)}">Hubungkan</button>`}
+                </div>
+              `;
+            }).join('') : '<div style="font-size:11px;color:var(--text-muted);">Belum ada Access Point (Wi-Fi) di kanvas topologi.</div>'}
+          </div>
+        </div>
+      `;
+
+      appHost.querySelector('#pt-pc-wifi-disc')?.addEventListener('click', () => {
+        this.simulator?.disconnectWirelessClient?.(dev.id);
+        pState.toast = 'Koneksi Wi-Fi diputuskan.';
+        this.render();
+      });
+      appHost.querySelectorAll('[data-pc-wifi-ap]')?.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const apId = btn.getAttribute('data-pc-wifi-ap');
+          const password = appHost.querySelector('#pt-pc-wifi-pass')?.value || '';
+          const res = this.simulator?.connectWirelessClient?.(dev.id, apId, {
+            password,
+            autoDhcp: dev.network?.connectionMode === 'dhcp'
+          });
+          pState.toast = res?.ok
+            ? `${res.reason}${res.dhcpResult?.success ? ` IP DHCP: ${res.dhcpResult.lease?.ip}` : ''}`
+            : (res?.reason || 'Gagal terhubung ke Access Point.');
+          this.render();
+        });
+      });
+      return;
+    }
+
     if (this.desktopApp === 'browser') {
       const pState = this._getPhoneState(dev.id);
       const webRes = pState.lastWebRes;
-      const curUrl = pState.url || 'smkn1beringin.sch.id';
+      const curUrl = pState.url || 'www.sekolah.local';
+      const safePageText = webRes?.pageHtml
+        ? String(webRes.pageHtml).replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+        : '';
       appHost.innerHTML = `
         <div class="pt-dw-card">
           <div style="display:flex;align-items:center;gap:6px;">
             <span style="color:var(--accent-blue);">${uiIcon('globe', 14)}</span>
-            <input type="text" id="pt-desk-web-url" value="${escapeHtml(curUrl)}" placeholder="https://smkn1beringin.sch.id atau google.com" style="flex:1;padding:6px 9px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);font-size:12px;font-family:var(--font-mono);">
+            <input type="text" id="pt-desk-web-url" value="${escapeHtml(curUrl)}" placeholder="http://www.sekolah.local atau www.internet.sim" style="flex:1;padding:6px 9px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);font-size:12px;font-family:var(--font-mono);">
             <button type="button" id="pt-desk-web-go" class="btn btn-primary btn-sm">Buka</button>
           </div>
           <div id="pt-desk-web-out" style="padding:10px;border-radius:8px;border:1px solid var(--border-color);background:var(--bg-secondary);font-size:11.5px;line-height:1.45;">
@@ -833,10 +1341,11 @@ export class PtDeviceWindow {
               ? (webRes.success
                 ? `<div style="color:#16a34a;font-weight:700;margin-bottom:4px;">200 OK &bull; ${escapeHtml(webRes.pageTitle || webRes.host)}</div>
                    <div><strong>Resolved IP:</strong> ${escapeHtml(webRes.resolvedIp)} &bull; <strong>DNS:</strong> ${escapeHtml(webRes.dnsServer || '-')} &bull; <strong>Latensi:</strong> ${escapeHtml(String(webRes.latencyMs ?? '-'))} ms &bull; <strong>Media:</strong> ${escapeHtml(webRes.transportLabel || 'RJ45 LAN')}</div>
-                   <div style="color:var(--text-muted);margin-top:3px;">${escapeHtml(webRes.pageSubtitle || '')}</div>`
+                   <div style="color:var(--text-muted);margin-top:3px;">${escapeHtml(webRes.pageSubtitle || '')}</div>
+                   ${safePageText ? `<div style="margin-top:8px;padding:8px 10px;border-radius:6px;background:var(--bg-primary);border:1px solid var(--border-color);color:var(--text-primary);">${escapeHtml(safePageText)}</div>` : ''}`
                 : `<div style="color:#dc2626;font-weight:700;margin-bottom:4px;">${escapeHtml(webRes.code || 'ERR')} &bull; ${escapeHtml(webRes.title || 'Gagal Membuka Situs')}</div>
                    <div>${escapeHtml(webRes.reason || '')}</div>`)
-              : '<span style="color:var(--text-muted);">Ketik alamat domain (mis. smkn1beringin.sch.id, google.com) atau IP server lalu klik <strong>Buka</strong>.</span>'}
+              : '<span style="color:var(--text-muted);">Ketik alamat domain (mis. www.sekolah.local, www.internet.sim) atau IP server lalu klik <strong>Buka</strong>.</span>'}
           </div>
         </div>
       `;
@@ -848,6 +1357,9 @@ export class PtDeviceWindow {
         if (res?.pingResult) {
           this.getJobsheetEngine?.()?.recordPingResult?.(res.pingResult);
           eventBus.emit('topology:pdu-dispatched', { sourceId: dev.id, result: res.pingResult });
+        }
+        if (res) {
+          this.getJobsheetEngine?.()?.recordWebResult?.(res);
         }
         this.render();
       };
@@ -965,8 +1477,8 @@ export class PtDeviceWindow {
       const statusEl = appHost.querySelector('#pt-desk-dhcp-status');
       if (statusEl) {
         statusEl.innerHTML = lease?.success
-          ? `<span style="color:#16a34a;font-weight:700;">DHCP Request Successful:</span> ${escapeHtml(lease.leasedIp || '')}`
-          : `<span style="color:#dc2626;font-weight:700;">DHCP Failed:</span> ${escapeHtml((lease?.steps || []).slice(-1)[0] || 'Server DHCP tidak ditemukan')}`;
+          ? `<span style="color:#16a34a;font-weight:700;">DHCP Request Successful:</span> ${escapeHtml(lease.lease?.ip || lease.leasedIp || '')}`
+          : `<span style="color:#dc2626;font-weight:700;">DHCP Failed:</span> ${escapeHtml((lease?.steps || []).slice(-1)[0] || lease?.reason || 'Server DHCP tidak ditemukan')}`;
       }
       if (lease?.success) this.render();
     };
@@ -1262,11 +1774,16 @@ export class PtDeviceWindow {
     });
 
     const wifiPickerHtml = availableWifiList.length > 0
-      ? `<div class="pt-phone-net-scan-list">${availableWifiList.map((ap) => {
+      ? `
+        <input type="text" id="pt-phone-wifi-pass" value="${escapeHtml(dev.network?.wifi?.password || '')}" placeholder="Password WPA2 (jika AP terkunci)"
+          style="width:100%;padding:5px 8px;border-radius:7px;border:1px solid #cbd5e1;background:#ffffff;color:#0f172a;font-size:10.5px;margin-bottom:5px;">
+        <div class="pt-phone-net-scan-list">${availableWifiList.map((ap) => {
         const linked = ctx.wifiPeer?.id === ap.id && Boolean(ctx.wifiLink);
+        const apSsid = ap.network?.wireless?.ssid || ap.wirelessCoverage?.ssid || ap.name;
+        const isWpa2 = ap.network?.wireless?.security === 'wpa2' && Boolean(ap.network?.wireless?.password);
         return `
           <div class="pt-phone-scan-row">
-            <span class="pt-phone-scan-name">${uiIcon('wifi', 11)} ${escapeHtml(ap.name)}</span>
+            <span class="pt-phone-scan-name">${uiIcon('wifi', 11)} ${escapeHtml(apSsid)}${isWpa2 ? ' (WPA2)' : ''}</span>
             ${linked
               ? `<button type="button" class="pt-phone-mini-btn is-danger" data-phone-disconnect-link="${escapeHtml(ctx.wifiLink.id)}">Putuskan</button>`
               : `<button type="button" class="pt-phone-mini-btn is-connect" data-phone-connect-wifi="${escapeHtml(ap.id)}">Hubungkan</button>`}
@@ -1410,26 +1927,18 @@ export class PtDeviceWindow {
       });
     });
 
-    // 1-Tap Connect Smartphone -> Wi-Fi AP / Router
+    // 1-Tap Connect Smartphone -> Wi-Fi AP / Router (supports WPA2 password & auto DHCP)
     hostEl.querySelectorAll('[data-phone-connect-wifi]')?.forEach((btn) => {
       btn.addEventListener('click', () => {
         const targetId = btn.getAttribute('data-phone-connect-wifi');
-        const ap = this.deviceManager?.getDeviceById?.(targetId);
-        if (!ap || !this.cableManager) return;
-        if (ctx.wifiLink?.id) this.cableManager.deleteConnection?.(ctx.wifiLink.id);
-        const apPorts = (this.simulator?.getDevicePortList?.(ap) || ap.ports || []).filter((p) => String(p?.type || '').toLowerCase() === 'wireless' || /^wlan/i.test(p?.name || ''));
-        const dstPort = apPorts[0]?.name || 'wlan0';
-        this.simulator?.setInterfaceConfig?.(dev.id, wifiPort, { status: 'up' });
-        this.cableManager.addConnection({
-          name: `${dev.name} (${wifiPort}) <-> ${ap.name} (${dstPort})`,
-          source: dev.id,
-          destination: ap.id,
-          type: 'wireless',
-          cableCategory: 'wireless-link',
-          status: 'active',
-          details: { portSource: wifiPort, portDestination: dstPort }
+        const password = hostEl.querySelector('#pt-phone-wifi-pass')?.value || '';
+        const res = this.simulator?.connectWirelessClient?.(dev.id, targetId, {
+          password,
+          autoDhcp: dev.network?.connectionMode === 'dhcp'
         });
-        pState.toast = `Terhubung ke Wi-Fi ${ap.name}`;
+        pState.toast = res?.ok
+          ? `${res.reason}${res.dhcpResult?.success ? ` (${res.dhcpResult.lease?.ip})` : ''}`
+          : (res?.reason || 'Gagal terhubung ke Wi-Fi');
         this.render();
       });
     });
@@ -1556,6 +2065,9 @@ export class PtDeviceWindow {
       const badgeText = webRes.pageType === 'school-portal'
         ? 'SERVER SEKOLAH AKTIF'
         : (webRes.pageType === 'internet-search' ? 'INTERNET TERHUBUNG' : (webRes.pageType === 'router-webfig' ? 'WEB ADMIN PERANGKAT' : 'HTTP 200 OK'));
+      const safePageText = webRes.pageHtml
+        ? String(webRes.pageHtml).replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+        : '';
       viewportHtml = `
         <div class="pt-phone-web-ok">
           <div class="pt-phone-web-banner">
@@ -1563,6 +2075,8 @@ export class PtDeviceWindow {
             <div class="pt-phone-web-title">${escapeHtml(webRes.pageTitle || webRes.host)}</div>
             <div class="pt-phone-web-sub">${escapeHtml(webRes.pageSubtitle || '')}</div>
           </div>
+
+          ${safePageText ? `<div class="pt-phone-web-card" style="font-size:11px;line-height:1.45;color:#0f172a;">${escapeHtml(safePageText)}</div>` : ''}
 
           <div class="pt-phone-web-card">
             <div class="pt-phone-web-row"><span>Domain / URL</span><strong>${escapeHtml(webRes.host)}</strong></div>

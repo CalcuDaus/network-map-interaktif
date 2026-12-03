@@ -7,6 +7,7 @@
 
 import { eventBus } from '../core/event-bus.js';
 import { getDefaultDevicePorts } from '../devices/device-schema.js';
+import { evaluateUtpWiringCompatibility } from '../connections/cable-library.js';
 
 const ROUTER_TYPES = new Set([
   'router',
@@ -323,12 +324,19 @@ export class NetworkSimulator {
       const key = `${ifName}:${parsed.ip}/${parsed.prefix}`;
       if (seenKeys.has(key)) return;
       seenKeys.add(key);
+      const dotIdx = ifName.lastIndexOf('.');
+      const inferredParent = cfg.parentInterface || (dotIdx > 0 && /^\d+$/.test(ifName.slice(dotIdx + 1)) ? ifName.slice(0, dotIdx) : '');
+      const parentCfg = inferredParent ? explicitMap[inferredParent] : null;
+      const effectiveStatus = (cfg.status === 'down' || parentCfg?.status === 'down') ? 'down' : 'up';
       results.push({
         ifaceName: ifName,
         parsed,
         vlan: Number(cfg.vlan || dev.network?.vlan || 1),
-        status: cfg.status === 'down' ? 'down' : 'up',
+        status: effectiveStatus,
         mode: cfg.mode || 'routed',
+        isSubInterface: Boolean(cfg.isSubInterface || inferredParent),
+        parentInterface: inferredParent,
+        encapsulation: cfg.encapsulation || (inferredParent ? 'dot1q' : ''),
         natMasquerade: Boolean(cfg.natMasquerade || (dev.network?.nat?.masquerade && dev.network?.nat?.outInterface === ifName))
       });
     });
@@ -370,7 +378,7 @@ export class NetworkSimulator {
   }
 
   /**
-   * Find first matching interface name on a device (case-insensitive & alias aware).
+   * Find first matching interface name on a device (case-insensitive, alias & dot1q sub-interface aware).
    */
   resolveInterfaceName(dev, rawIfaceName = '') {
     const ports = this.getDevicePortList(dev);
@@ -379,6 +387,19 @@ export class NetworkSimulator {
       return ports[0]?.name || 'ether1';
     }
     const lower = cleaned.toLowerCase();
+
+    // Check existing explicit interfaces / sub-interfaces first (e.g. vlan10, Gi0/0.10)
+    const explicitKeys = Object.keys(this.getDeviceInterfacesMap(dev));
+    const exactExplicit = explicitKeys.find((k) => k.toLowerCase() === lower);
+    if (exactExplicit) return exactExplicit;
+
+    // Support dot1q sub-interface syntax: <parent>.<subId> (e.g. Gi0/0.10, GigabitEthernet0/0.10, ether1.20)
+    const subMatch = cleaned.match(/^(.+)\.(\d+)$/);
+    if (subMatch) {
+      const parentResolved = this.resolveInterfaceName(dev, subMatch[1]);
+      return `${parentResolved}.${Number(subMatch[2])}`;
+    }
+
     const exact = ports.find((p) => p.name.toLowerCase() === lower);
     if (exact) return exact.name;
     // Cisco short alias match: Gi0/1 <-> GigabitEthernet0/1, Fa0/1 <-> FastEthernet0/1
@@ -393,6 +414,69 @@ export class NetworkSimulator {
       return pn === expanded || pn.startsWith(lower);
     });
     return aliasMatch ? aliasMatch.name : cleaned;
+  }
+
+  /**
+   * Return all dot1q sub-interfaces bound to a physical parent port on a router/device.
+   */
+  getSubInterfacesForPort(dev, parentPort = '') {
+    if (!dev || !parentPort) return [];
+    const map = this.getDeviceInterfacesMap(dev);
+    const parentLower = String(parentPort).toLowerCase();
+    return Object.entries(map)
+      .filter(([name, cfg]) => {
+        if (!cfg) return false;
+        if (cfg.parentInterface && String(cfg.parentInterface).toLowerCase() === parentLower) return true;
+        return name.toLowerCase().startsWith(`${parentLower}.`);
+      })
+      .map(([name, cfg]) => ({ name, ...cfg }));
+  }
+
+  /**
+   * Create or update a dot1q Router-on-a-Stick sub-interface (e.g. Gi0/0.10 or MikroTik vlan10).
+   */
+  createSubInterface(deviceId, parentIface, vlanId, { name = '', ip = '', subnet = '255.255.255.0', prefix, status = 'up' } = {}) {
+    const dev = this.deviceManager?.getDeviceById?.(deviceId);
+    if (!dev) return null;
+    const vid = Math.max(1, Math.min(4094, Number(vlanId) || 1));
+    const resolvedParent = this.resolveInterfaceName(dev, parentIface);
+    const subName = String(name || `${resolvedParent}.${vid}`).trim();
+
+    // Ensure parent port exists & stays up, tracking allowed VLANs
+    const parentCfg = this.getEffectiveInterfaceConfig(dev, resolvedParent);
+    const parentAllowed = [...new Set([...(parentCfg?.allowedVlans || []), vid])].sort((a, b) => a - b);
+    this.setInterfaceConfig(deviceId, resolvedParent, {
+      status: parentCfg?.status === 'down' ? 'down' : 'up',
+      allowedVlans: parentAllowed
+    });
+
+    return this.setInterfaceConfig(deviceId, subName, {
+      ip,
+      subnet,
+      ...(prefix !== undefined ? { prefix } : {}),
+      status,
+      mode: 'routed',
+      vlan: vid,
+      allowedVlans: [vid],
+      isSubInterface: true,
+      parentInterface: resolvedParent,
+      encapsulation: 'dot1q'
+    });
+  }
+
+  /**
+   * Delete a sub-interface entry from a device.
+   */
+  deleteSubInterface(deviceId, subIfName) {
+    const dev = this.deviceManager?.getDeviceById?.(deviceId);
+    if (!dev) return null;
+    const key = this.resolveInterfaceName(dev, subIfName);
+    const existingInterfaces = { ...(dev.network?.interfaces || {}) };
+    if (!existingInterfaces[key]) return dev;
+    delete existingInterfaces[key];
+    const updated = this.deviceManager.updateDevice(deviceId, { network: { interfaces: existingInterfaces } });
+    eventBus.emit('simulator:config-updated', { deviceId, removedSubInterface: key });
+    return updated;
   }
 
   /**
@@ -432,6 +516,17 @@ export class NetworkSimulator {
       : (Array.isArray(prevCfg.allowedVlans) && prevCfg.allowedVlans.length > 0 ? prevCfg.allowedVlans : [nextVlan]);
     const nextStatus = patch.status === 'down' ? 'down' : (patch.status === 'up' ? 'up' : (prevCfg.status || 'up'));
 
+    const subDotMatch = ifaceName.match(/^(.+)\.(\d+)$/);
+    const inferredParent = patch.parentInterface !== undefined
+      ? String(patch.parentInterface || '').trim()
+      : (prevCfg.parentInterface || (subDotMatch ? subDotMatch[1] : ''));
+    const isSubIf = patch.isSubInterface !== undefined
+      ? Boolean(patch.isSubInterface)
+      : Boolean(prevCfg.isSubInterface || inferredParent);
+    const nextEncap = patch.encapsulation !== undefined
+      ? String(patch.encapsulation || '').trim()
+      : (prevCfg.encapsulation || (isSubIf ? 'dot1q' : ''));
+
     const nextCfg = {
       ip: nextIp,
       prefix: nextPrefix,
@@ -441,7 +536,8 @@ export class NetworkSimulator {
       vlan: nextVlan,
       allowedVlans: nextAllowed.length > 0 ? nextAllowed : [nextVlan],
       dhcpClient: patch.dhcpClient !== undefined ? Boolean(patch.dhcpClient) : Boolean(prevCfg.dhcpClient),
-      natMasquerade: patch.natMasquerade !== undefined ? Boolean(patch.natMasquerade) : Boolean(prevCfg.natMasquerade)
+      natMasquerade: patch.natMasquerade !== undefined ? Boolean(patch.natMasquerade) : Boolean(prevCfg.natMasquerade),
+      ...(isSubIf ? { isSubInterface: true, parentInterface: inferredParent, encapsulation: nextEncap || 'dot1q' } : {})
     };
 
     existingInterfaces[ifaceName] = nextCfg;
@@ -619,10 +715,9 @@ export class NetworkSimulator {
 
     const graph = this.buildAdjacencyGraph();
     const clientPort = this.resolveInterfaceName(client, ifaceName);
-    const clientIfCfg = this.getEffectiveInterfaceConfig(client, clientPort);
-    const clientVlan = Number(clientIfCfg?.vlan || client.network?.vlan || 1);
+    const clientVlan = this.getHostEffectiveVlan(client, clientPort);
 
-    // BFS across L2 domain (do not forward DHCP broadcast *past* a router, only *into* a router's receiving interface!)
+    // BFS across L2 domain (do not forward DHCP broadcast *past* a router, only *into* a router's receiving interface or DHCP relay!)
     const queue = [{ devId: client.id, vlan: clientVlan, path: [client.id] }];
     const visited = new Set([client.id]);
     let foundOffer = null;
@@ -640,21 +735,37 @@ export class NetworkSimulator {
         const l2Check = this._checkEdgeVlanPass(curDev, edge.srcPort, nextDev, edge.dstPort, cur.vlan);
         if (!l2Check.allowed) continue;
 
-        // Check if neighbor has an enabled DHCP server on the receiving interface (or fallback server)
+        // Check if neighbor has an enabled DHCP server on the receiving interface, matching dot1q sub-interface, or fallback server
         const dhcpServers = nextDev.network?.dhcp?.servers || {};
+        const subIfs = edge.dstPort ? this.getSubInterfacesForPort(nextDev, edge.dstPort) : [];
+        const matchingSub = subIfs.find((s) => s.status !== 'down' && Number(s.vlan || 1) === l2Check.outVlan && dhcpServers[s.name]?.enabled);
         const matchingPoolEntry =
+          (matchingSub ? { iface: matchingSub.name, cfg: dhcpServers[matchingSub.name] } : null) ||
           (edge.dstPort && dhcpServers[edge.dstPort]?.enabled ? { iface: edge.dstPort, cfg: dhcpServers[edge.dstPort] } : null) ||
           Object.entries(dhcpServers)
             .filter(([, cfg]) => cfg?.enabled)
             .map(([iface, cfg]) => ({ iface, cfg }))
             .find(({ iface }) => {
               const ifCfg = this.getEffectiveInterfaceConfig(nextDev, iface);
-              return !edge.dstPort || Number(ifCfg?.vlan || 1) === cur.vlan || Object.keys(dhcpServers).length === 1;
+              return !edge.dstPort || Number(ifCfg?.vlan || 1) === l2Check.outVlan || Object.keys(dhcpServers).length === 1;
             }) || null;
 
         if (matchingPoolEntry) {
           foundOffer = { server: nextDev, ...matchingPoolEntry, path: [...cur.path, nextDev.id] };
           break;
+        }
+
+        // Optional Router DHCP Relay (ip helper-address)
+        const relayIp = nextDev.network?.dhcp?.relayTarget || (edge.dstPort ? this.getDeviceInterfacesMap(nextDev)[edge.dstPort]?.helperAddress : '');
+        if (isRouterDevice(nextDev) && relayIp) {
+          const relaySrv = this._findDevice(relayIp);
+          if (relaySrv && relaySrv.status !== 'offline') {
+            const relayPools = Object.entries(relaySrv.network?.dhcp?.servers || {}).filter(([, c]) => c?.enabled);
+            if (relayPools.length > 0) {
+              foundOffer = { server: relaySrv, iface: relayPools[0][0], cfg: relayPools[0][1], path: [...cur.path, nextDev.id, relaySrv.id] };
+              break;
+            }
+          }
         }
 
         // Continue flooding through switches/APs, stop at routers (L3 broadcast boundary)
@@ -765,17 +876,85 @@ export class NetworkSimulator {
   }
 
   /**
+   * Determine the effective Layer 2 VLAN of an end-host, inheriting from an explicit connected
+   * Switch Access Port (like Cisco Packet Tracer) while preserving legacy host-level VLAN configs.
+   */
+  getHostEffectiveVlan(dev, portName = '') {
+    if (!dev) return 1;
+    const ifCfg = this.getEffectiveInterfaceConfig(dev, portName);
+    const ownVlan = Number(ifCfg?.vlan || dev.network?.vlan || 1);
+    if (isSwitchDevice(dev) || isRouterDevice(dev)) return ownVlan;
+
+    const cables = this.cableManager?.getConnectionsByDeviceId?.(dev.id) || [];
+    for (const cab of cables) {
+      if (!cab || cab.status === 'damaged' || cab.status === 'inactive' || cab.status === 'offline') continue;
+      const isSrc = cab.source === dev.id;
+      const myPort = isSrc ? cab.details?.portSource : cab.details?.portDestination;
+      if (portName && myPort && myPort !== portName) continue;
+      const peer = this.deviceManager?.getDeviceById?.(isSrc ? cab.destination : cab.source);
+      const peerPort = isSrc ? cab.details?.portDestination : cab.details?.portSource;
+      if (peer && isSwitchDevice(peer) && peerPort) {
+        const peerExplicit = this.getDeviceInterfacesMap(peer)[peerPort];
+        if (peerExplicit && (peerExplicit.mode || 'access') === 'access' && peerExplicit.vlan) {
+          return Number(peerExplicit.vlan);
+        }
+      }
+    }
+    return ownVlan;
+  }
+
+  /**
+   * Validate Wi-Fi SSID & WPA2 security between an Access Point and a wireless client.
+   * Backward compatible: open APs or unconfigured AP passwords allow seamless association.
+   */
+  _isWirelessAssociationAllowed(apDev, clientDev) {
+    if (!apDev || !clientDev) return { ok: true, reason: '' };
+    const apWifi = apDev.network?.wireless || {};
+    if (apWifi.enabled === false || apDev.wirelessCoverage?.enabled === false) {
+      return { ok: false, reason: `Radio Wi-Fi pada Access Point "${apDev.name}" sedang OFF.` };
+    }
+    const apSsid = String(apWifi.ssid || apDev.wirelessCoverage?.ssid || '').trim();
+    const apSec = String(apWifi.security || 'open').toLowerCase();
+    const apPass = String(apWifi.password || '');
+    const cliWifi = clientDev.network?.wifi || {};
+
+    if (apSec === 'wpa2' && apPass) {
+      if (!cliWifi.password || cliWifi.password !== apPass) {
+        return {
+          ok: false,
+          reason: `Autentikasi Wi-Fi WPA2 gagal antara "${clientDev.name}" dan "${apDev.name}" (SSID "${apSsid || apDev.name}"): password tidak cocok.`
+        };
+      }
+      if (apSsid && cliWifi.ssid && cliWifi.ssid !== apSsid) {
+        return {
+          ok: false,
+          reason: `SSID Wi-Fi "${clientDev.name}" (${cliWifi.ssid}) tidak cocok dengan Access Point "${apDev.name}" (${apSsid}).`
+        };
+      }
+    }
+    return { ok: true, reason: '' };
+  }
+
+  /**
    * Check whether traffic on `vlan` is allowed across a physical link between two ports.
-   * Preserves legacy pass-through when neither switchport has explicit interface config.
+   * Supports Cisco Packet Tracer Access/Trunk switching, dot1q Router-on-a-Stick sub-interfaces,
+   * and preserves legacy pass-through when switchports have no explicit interface config.
    */
   _checkEdgeVlanPass(devA, portA, devB, portB, activeVlan = 1) {
-    const checkSide = (dev, portName, vlan) => {
+    const aIsSwitch = isSwitchDevice(devA);
+    const bIsSwitch = isSwitchDevice(devB);
+    const aIsRouter = isRouterDevice(devA);
+    const bIsRouter = isRouterDevice(devB);
+    const aIsHost = !aIsSwitch && !aIsRouter;
+    const bIsHost = !bIsSwitch && !bIsRouter;
+
+    const checkSide = (dev, portName, peerIsHost, isIngressFromHost, vlan) => {
       if (!dev || !portName) return { allowed: true, outVlan: vlan };
       const explicitMap = this.getDeviceInterfacesMap(dev);
       const cfg = explicitMap[portName];
-      if (!cfg) return { allowed: true, outVlan: vlan };
+      const subIfs = this.getSubInterfacesForPort(dev, portName);
 
-      if (cfg.status === 'down') {
+      if (cfg?.status === 'down') {
         return {
           allowed: false,
           layer: 'l1',
@@ -783,10 +962,13 @@ export class NetworkSimulator {
         };
       }
 
-      if (isSwitchDevice(dev)) {
+      if (isSwitchDevice(dev) && cfg) {
         const mode = cfg.mode || 'access';
         if (mode === 'access') {
           const portVlan = Number(cfg.vlan || 1);
+          if (isIngressFromHost && peerIsHost) {
+            return { allowed: true, outVlan: portVlan };
+          }
           if (portVlan !== vlan) {
             return {
               allowed: false,
@@ -808,18 +990,32 @@ export class NetworkSimulator {
           return { allowed: true, outVlan: vlan };
         }
       }
+
+      // Router-on-a-Stick dot1q sub-interface validation on physical router trunk link
+      if (isRouterDevice(dev) && subIfs.length > 0) {
+        const matchingSub = subIfs.find((s) => s.status !== 'down' && Number(s.vlan || 1) === vlan);
+        if (!matchingSub && !(cfg?.ip && Number(cfg.vlan || 1) === vlan)) {
+          return {
+            allowed: false,
+            layer: 'l2',
+            reason: `BLOCKED — Router "${dev.name}" port ${portName} tidak memiliki sub-interface dot1q aktif untuk VLAN ${vlan}.`
+          };
+        }
+      }
+
       return { allowed: true, outVlan: vlan };
     };
 
-    const aRes = checkSide(devA, portA, activeVlan);
+    const aRes = checkSide(devA, portA, bIsHost, false, activeVlan);
     if (!aRes.allowed) return aRes;
-    const bRes = checkSide(devB, portB, aRes.outVlan);
+    const bRes = checkSide(devB, portB, aIsHost, aIsHost, aRes.outVlan);
     if (!bRes.allowed) return bRes;
     return { allowed: true, outVlan: bRes.outVlan };
   }
 
   /**
    * Build active L1/L2 adjacency graph from cables + Access Point wireless coverage.
+   * Enforces UTP Straight/Cross wiring compatibility, port shutdown, and AP WPA2 security.
    * @returns {Map<string, Array<{ neighborId: string, medium: string, cableId?: string, srcPort?: string, dstPort?: string, label: string }>>}
    */
   buildAdjacencyGraph() {
@@ -834,6 +1030,18 @@ export class NetworkSimulator {
       const dst = this.deviceManager?.getDeviceById?.(cab.destination);
       if (!src || !dst || src.status === 'offline' || dst.status === 'offline') return;
 
+      // Layer 1 UTP Straight-Through vs Crossover enforcement
+      const wiringCheck = evaluateUtpWiringCompatibility(cab, src, dst);
+      if (!wiringCheck.ok) return;
+
+      // Wireless AP WPA2 / SSID check on explicit wireless-link connections
+      const cat = String(cab.cableCategory || '').toLowerCase();
+      if (cat === 'wireless-link' || cab.type === 'wireless') {
+        const apSide = isApDevice(src) ? src : (isApDevice(dst) ? dst : null);
+        const cliSide = apSide === src ? dst : (apSide === dst ? src : null);
+        if (apSide && cliSide && !this._isWirelessAssociationAllowed(apSide, cliSide).ok) return;
+      }
+
       const portSrc = cab.details?.portSource || '';
       const portDst = cab.details?.portDestination || '';
 
@@ -846,6 +1054,7 @@ export class NetworkSimulator {
       graph.get(src.id)?.push({
         neighborId: dst.id,
         medium: cab.type || 'utp',
+        cableCategory: cab.cableCategory || 'cat6',
         cableId: cab.id,
         srcPort: portSrc,
         dstPort: portDst,
@@ -854,6 +1063,7 @@ export class NetworkSimulator {
       graph.get(dst.id)?.push({
         neighborId: src.id,
         medium: cab.type || 'utp',
+        cableCategory: cab.cableCategory || 'cat6',
         cableId: cab.id,
         srcPort: portDst,
         dstPort: portSrc,
@@ -861,9 +1071,9 @@ export class NetworkSimulator {
       });
     });
 
-    // Wireless AP association based on wirelessCoverage.radiusMeters
+    // Wireless AP association based on wirelessCoverage.radiusMeters (respecting WPA2/SSID security)
     const mapMeters = Number(this.cableManager?.mapWidthMeters) || 170;
-    const aps = devices.filter((d) => isApDevice(d) && d.status !== 'offline' && d.wirelessCoverage?.enabled !== false);
+    const aps = devices.filter((d) => isApDevice(d) && d.status !== 'offline' && d.wirelessCoverage?.enabled !== false && d.network?.wireless?.enabled !== false);
     aps.forEach((ap) => {
       const radiusMeters = Number(ap.wirelessCoverage?.radiusMeters) || 25;
       const ax = (ap.position?.x ?? 0.5) * mapMeters;
@@ -872,18 +1082,298 @@ export class NetworkSimulator {
         if (client.id === ap.id || client.status === 'offline' || isApDevice(client)) return;
         const alreadyWired = graph.get(ap.id)?.some((e) => e.neighborId === client.id);
         if (alreadyWired) return;
+        if (!this._isWirelessAssociationAllowed(ap, client).ok) return;
         const cx = (client.position?.x ?? 0.5) * mapMeters;
         const cy = (client.position?.y ?? 0.5) * mapMeters;
         const dist = Math.hypot(cx - ax, cy - ay);
         if (dist <= radiusMeters) {
           const edgeLabel = `WiFi ${ap.name} (${dist.toFixed(1)}m)`;
-          graph.get(ap.id)?.push({ neighborId: client.id, medium: 'wireless', srcPort: 'WLAN', dstPort: 'WLAN', label: edgeLabel });
-          graph.get(client.id)?.push({ neighborId: ap.id, medium: 'wireless', srcPort: 'WLAN', dstPort: 'WLAN', label: edgeLabel });
+          graph.get(ap.id)?.push({ neighborId: client.id, medium: 'wireless', cableCategory: 'wireless-link', srcPort: 'WLAN', dstPort: 'WLAN', label: edgeLabel });
+          graph.get(client.id)?.push({ neighborId: ap.id, medium: 'wireless', cableCategory: 'wireless-link', srcPort: 'WLAN', dstPort: 'WLAN', label: edgeLabel });
         }
       });
     });
 
     return graph;
+  }
+
+  /**
+   * Inspect physical cables when no active graph path exists to report exact Layer 1 fault
+   * (Straight/Cross wiring mismatch, damaged cable, shutdown port, or Wi-Fi WPA2 mismatch).
+   */
+  _diagnoseDisconnectedPath(src, dst) {
+    const cables = this.cableManager?.getAllConnections?.() || [];
+    const faults = [];
+    for (const cab of cables) {
+      if (!cab) continue;
+      const a = this.deviceManager?.getDeviceById?.(cab.source);
+      const b = this.deviceManager?.getDeviceById?.(cab.destination);
+      if (!a || !b) continue;
+      const touchesEnd = (a.id === src.id || b.id === src.id || a.id === dst.id || b.id === dst.id);
+      const wiring = evaluateUtpWiringCompatibility(cab, a, b);
+      if (!wiring.ok) {
+        faults.push({ priority: touchesEnd ? 1 : 2, reason: wiring.reason, l1: 'MISMATCH — Kabel Straight/Cross tidak sesuai standar IEEE 802.3' });
+      }
+      if (cab.status === 'damaged' || cab.status === 'cut') {
+        faults.push({ priority: touchesEnd ? 3 : 4, reason: `Kabel "${cab.name}" dalam status rusak/terputus (damaged).`, l1: 'CUT — Kabel rusak / putus' });
+      }
+      const cat = String(cab.cableCategory || '').toLowerCase();
+      if (cat === 'wireless-link' || cab.type === 'wireless') {
+        const apSide = isApDevice(a) ? a : (isApDevice(b) ? b : null);
+        const cliSide = apSide === a ? b : (apSide === b ? a : null);
+        if (apSide && cliSide) {
+          const wCheck = this._isWirelessAssociationAllowed(apSide, cliSide);
+          if (!wCheck.ok) {
+            faults.push({ priority: touchesEnd ? 1 : 3, reason: wCheck.reason, l1: 'WIFI AUTH FAIL — Password/SSID WPA2 tidak cocok' });
+          }
+        }
+      }
+    }
+    faults.sort((x, y) => x.priority - y.priority);
+    return faults[0] || null;
+  }
+
+  /**
+   * BFS across a single Layer 2 VLAN broadcast domain (stops at Router boundaries unless destination is a Router).
+   */
+  _findL2VlanPath(graph, startId, targetId, startVlan = 1, { allowThroughRouter = false } = {}) {
+    if (!graph.has(startId) || !graph.has(targetId)) return { ok: false, blockReason: null };
+    if (startId === targetId) return { ok: true, nodeIds: [startId], edges: [], endVlan: startVlan };
+
+    const queue = [{ devId: startId, vlan: startVlan, nodeIds: [startId], edges: [] }];
+    const visited = new Set([`${startId}:${startVlan}`]);
+    let firstBlock = null;
+
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      const curDev = this.deviceManager?.getDeviceById?.(cur.devId);
+      const neighbors = graph.get(cur.devId) || [];
+
+      for (const edge of neighbors) {
+        const nextDev = this.deviceManager?.getDeviceById?.(edge.neighborId);
+        if (!nextDev) continue;
+
+        const l2 = this._checkEdgeVlanPass(curDev, edge.srcPort, nextDev, edge.dstPort, cur.vlan);
+        if (!l2.allowed) {
+          if (!firstBlock) {
+            firstBlock = {
+              reason: l2.reason,
+              layer: l2.layer,
+              hops: [...cur.nodeIds, nextDev.id]
+            };
+          }
+          continue;
+        }
+
+        const nextNodeIds = [...cur.nodeIds, nextDev.id];
+        const nextEdges = [...cur.edges, edge];
+        if (nextDev.id === targetId) {
+          return { ok: true, nodeIds: nextNodeIds, edges: nextEdges, endVlan: l2.outVlan };
+        }
+
+        // Do not cross an intermediate L3 Router during pure L2 switching unless explicitly requested
+        if (!allowThroughRouter && isRouterDevice(nextDev)) continue;
+
+        const stateKey = `${nextDev.id}:${l2.outVlan}`;
+        if (!visited.has(stateKey)) {
+          visited.add(stateKey);
+          queue.push({ devId: nextDev.id, vlan: l2.outVlan, nodeIds: nextNodeIds, edges: nextEdges });
+        }
+      }
+    }
+    return { ok: false, blockReason: firstBlock };
+  }
+
+  /**
+   * Find all L3 Routers reachable within a device's L2 broadcast domain (`vlan`).
+   */
+  _findL2ReachableRouters(graph, startId, startVlan = 1) {
+    const startDev = this.deviceManager?.getDeviceById?.(startId);
+    if (!startDev) return [];
+    if (isRouterDevice(startDev)) {
+      return [{ router: startDev, nodeIds: [startId], edges: [], ingressPort: '', vlan: startVlan }];
+    }
+
+    const found = [];
+    const seenRouters = new Set();
+    const queue = [{ devId: startId, vlan: startVlan, nodeIds: [startId], edges: [] }];
+    const visited = new Set([`${startId}:${startVlan}`]);
+
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      const curDev = this.deviceManager?.getDeviceById?.(cur.devId);
+      const neighbors = graph.get(cur.devId) || [];
+
+      for (const edge of neighbors) {
+        const nextDev = this.deviceManager?.getDeviceById?.(edge.neighborId);
+        if (!nextDev) continue;
+        const l2 = this._checkEdgeVlanPass(curDev, edge.srcPort, nextDev, edge.dstPort, cur.vlan);
+        if (!l2.allowed) continue;
+
+        const nextNodeIds = [...cur.nodeIds, nextDev.id];
+        const nextEdges = [...cur.edges, edge];
+
+        if (isRouterDevice(nextDev)) {
+          const subIfs = edge.dstPort ? this.getSubInterfacesForPort(nextDev, edge.dstPort) : [];
+          let routerAcceptsVlan = true;
+          if (subIfs.length === 0 && l2.outVlan !== 1) {
+            const rIf = this.getEffectiveInterfaceConfig(nextDev, edge.dstPort);
+            const rVlan = Number(rIf?.vlan || nextDev.network?.vlan || 1);
+            const rAllowed = Array.isArray(rIf?.allowedVlans) ? rIf.allowedVlans : [rVlan];
+            if (rVlan !== l2.outVlan && !rAllowed.includes(l2.outVlan)) {
+              routerAcceptsVlan = false;
+            }
+          }
+          if (routerAcceptsVlan && !seenRouters.has(nextDev.id)) {
+            seenRouters.add(nextDev.id);
+            found.push({ router: nextDev, nodeIds: nextNodeIds, edges: nextEdges, ingressPort: edge.dstPort || '', vlan: l2.outVlan });
+          }
+          continue;
+        }
+
+        const stateKey = `${nextDev.id}:${l2.outVlan}`;
+        if (!visited.has(stateKey)) {
+          visited.add(stateKey);
+          queue.push({ devId: nextDev.id, vlan: l2.outVlan, nodeIds: nextNodeIds, edges: nextEdges });
+        }
+      }
+    }
+    return found;
+  }
+
+  /**
+   * Resolve a true L2 -> L3 (multi-router & Router-on-a-Stick) -> L2 path between two different subnets/VLANs.
+   */
+  _findRoutedL3Path(graph, src, srcNet, srcVlan, dst, dstNet, dstVlan) {
+    const reachableRouters = this._findL2ReachableRouters(graph, src.id, srcVlan);
+    if (reachableRouters.length === 0) return { ok: false, noRouter: true };
+
+    const srcGwRaw = String(src.network?.gateway || '').trim();
+    const srcGwParsed = srcGwRaw ? parseIpv4Cidr(srcGwRaw) : null;
+
+    // Select first-hop router matching client's Default Gateway or source subnet
+    let firstHop = null;
+    if (isRouterDevice(src)) {
+      firstHop = reachableRouters[0];
+    } else if (srcGwParsed) {
+      firstHop = reachableRouters.find((cand) =>
+        this.getAllDeviceIpEntries(cand.router).some((e) => e.status !== 'down' && e.parsed.ip === srcGwParsed.ip)
+      ) || reachableRouters.find((cand) =>
+        this.getAllDeviceIpEntries(cand.router).some((e) => e.status !== 'down' && ((e.parsed.ipInt & srcNet.maskInt) >>> 0) === srcNet.networkInt)
+      ) || reachableRouters[0];
+    } else {
+      firstHop = reachableRouters.find((cand) =>
+        this.getAllDeviceIpEntries(cand.router).some((e) => e.status !== 'down' && ((e.parsed.ipInt & srcNet.maskInt) >>> 0) === srcNet.networkInt)
+      ) || reachableRouters[0];
+    }
+
+    const fullNodes = [...firstHop.nodeIds];
+    const fullEdges = [...firstHop.edges];
+    const routersVisited = [firstHop.router];
+    const visitedRouterIds = new Set([firstHop.router.id]);
+    let curRouter = firstHop.router;
+
+    const appendSegment = (segNodes, segEdges) => {
+      for (let i = 1; i < segNodes.length; i++) fullNodes.push(segNodes[i]);
+      segEdges.forEach((e) => fullEdges.push(e));
+    };
+
+    const routerOwnsSubnet = (rtr, targetNet, targetVlan = null) => {
+      const entries = this.getAllDeviceIpEntries(rtr).filter((e) => e.status !== 'down');
+      return entries.find((e) => {
+        const netOk = ((targetNet.ipInt & e.parsed.maskInt) >>> 0) === e.parsed.networkInt;
+        if (!netOk) return false;
+        if (targetVlan && e.isSubInterface) return Number(e.vlan) === Number(targetVlan);
+        return true;
+      }) || null;
+    };
+
+    for (let step = 0; step < 12; step++) {
+      // 1. Target IS the current router itself
+      if (curRouter.id === dst.id) {
+        return { ok: true, nodeIds: fullNodes, edges: fullEdges, routersInPath: routersVisited };
+      }
+
+      // 2. Current router directly owns destination subnet (including Router-on-a-Stick sub-interface!)
+      const ownedEntry = routerOwnsSubnet(curRouter, dstNet, isRouterDevice(dst) ? null : dstVlan);
+      if (ownedEntry) {
+        const egressVlan = ownedEntry.isSubInterface ? Number(ownedEntry.vlan) : dstVlan;
+        const l2Out = this._findL2VlanPath(graph, curRouter.id, dst.id, egressVlan, { allowThroughRouter: false });
+        if (l2Out.ok) {
+          appendSegment(l2Out.nodeIds, l2Out.edges);
+          return { ok: true, nodeIds: fullNodes, edges: fullEdges, routersInPath: routersVisited };
+        }
+        if (l2Out.blockReason) {
+          return { ok: false, l2Block: l2Out.blockReason, routersInPath: routersVisited };
+        }
+      }
+
+      // 3. Check static/default routes on current router to locate next-hop router or ISP gateway
+      const routeInfo = this._routerHasRouteTo(curRouter, dstNet);
+      if (!routeInfo.ok) {
+        return {
+          ok: false,
+          noRouteRouter: curRouter,
+          nodeIds: fullNodes,
+          edges: fullEdges,
+          routersInPath: routersVisited
+        };
+      }
+
+      // If route points to a specific next-hop gateway IP, locate that device
+      const nextHopIp = routeInfo.gateway || '';
+      let nextHopDev = nextHopIp ? this._findDevice(nextHopIp) : null;
+
+      // If destination is directly reachable across a transparent Cloud/ISP WAN segment
+      const directToDst = this._findL2VlanPath(graph, curRouter.id, dst.id, dstVlan, { allowThroughRouter: false });
+      if (directToDst.ok && (!nextHopDev || nextHopDev.id === dst.id || isIspDevice(nextHopDev))) {
+        appendSegment(directToDst.nodeIds, directToDst.edges);
+        return { ok: true, nodeIds: fullNodes, edges: fullEdges, routersInPath: routersVisited };
+      }
+
+      if (nextHopDev && nextHopDev.id !== curRouter.id && !visitedRouterIds.has(nextHopDev.id)) {
+        const hopLink = this._findL2VlanPath(graph, curRouter.id, nextHopDev.id, 1, { allowThroughRouter: false });
+        if (hopLink.ok) {
+          appendSegment(hopLink.nodeIds, hopLink.edges);
+          if (isRouterDevice(nextHopDev)) {
+            visitedRouterIds.add(nextHopDev.id);
+            routersVisited.push(nextHopDev);
+            curRouter = nextHopDev;
+            continue;
+          }
+          // Transparent ISP / Cloud WAN relay forwarding to Public Web Server behind ISP
+          if (isIspDevice(nextHopDev)) {
+            if (nextHopDev.id === dst.id) {
+              return { ok: true, nodeIds: fullNodes, edges: fullEdges, routersInPath: routersVisited };
+            }
+            const behindIsp = this._findL2VlanPath(graph, nextHopDev.id, dst.id, dstVlan, { allowThroughRouter: false });
+            if (behindIsp.ok) {
+              appendSegment(behindIsp.nodeIds, behindIsp.edges);
+              return { ok: true, nodeIds: fullNodes, edges: fullEdges, routersInPath: routersVisited };
+            }
+          }
+        }
+      }
+
+      // Fallback: search next router hop in physical adjacency graph toward dst
+      const fallbackPath = this._findShortestPath(curRouter.id, dst.id);
+      if (fallbackPath && fallbackPath.nodeIds.length > 1) {
+        const nextRtrIdx = fallbackPath.nodeIds.findIndex((id, idx) => idx > 0 && isRouterDevice(this.deviceManager.getDeviceById(id)) && !visitedRouterIds.has(id));
+        if (nextRtrIdx > 0) {
+          const nextRtr = this.deviceManager.getDeviceById(fallbackPath.nodeIds[nextRtrIdx]);
+          appendSegment(fallbackPath.nodeIds.slice(0, nextRtrIdx + 1), fallbackPath.edges.slice(0, nextRtrIdx));
+          visitedRouterIds.add(nextRtr.id);
+          routersVisited.push(nextRtr);
+          curRouter = nextRtr;
+          continue;
+        }
+        appendSegment(fallbackPath.nodeIds, fallbackPath.edges);
+        return { ok: true, nodeIds: fullNodes, edges: fullEdges, routersInPath: routersVisited };
+      }
+      break;
+    }
+
+    return { ok: false, noRouteRouter: curRouter, nodeIds: fullNodes, edges: fullEdges, routersInPath: routersVisited };
   }
 
   _findShortestPath(sourceId, targetId) {
@@ -919,30 +1409,42 @@ export class NetworkSimulator {
 
   /**
    * Check whether a router can route toward `dstNet` via direct connected interface or static/default route.
+   * Uses Longest Prefix Match (specific static routes take priority over 0.0.0.0/0 default route).
    */
   _routerHasRouteTo(routerDev, dstNet) {
     const entries = this.getAllDeviceIpEntries(routerDev);
-    // Directly connected subnet on any UP interface
+    // Directly connected subnet on any UP interface / sub-interface
     if (entries.some((e) => e.status !== 'down' && ((dstNet.ipInt & e.parsed.maskInt) >>> 0) === e.parsed.networkInt)) {
-      return { ok: true, via: 'connected' };
+      return { ok: true, via: 'connected', gateway: '' };
     }
     const routes = Array.isArray(routerDev.network?.routes) ? routerDev.network.routes : [];
+    let bestMatch = null;
     for (const r of routes) {
       const rParsed = parseIpv4Cidr(`${r.dstNetwork}/${r.prefix}`);
       if (!rParsed) continue;
       if (rParsed.prefix === 0 || ((dstNet.ipInt & rParsed.maskInt) >>> 0) === rParsed.networkInt) {
-        return { ok: true, via: rParsed.prefix === 0 ? `default via ${r.gateway}` : `static via ${r.gateway}` };
+        if (!bestMatch || rParsed.prefix > bestMatch.prefix) {
+          bestMatch = {
+            prefix: rParsed.prefix,
+            gateway: r.gateway,
+            via: rParsed.prefix === 0 ? `default via ${r.gateway}` : `static via ${r.gateway}`
+          };
+        }
       }
     }
-    if (routerDev.network?.gateway) {
-      return { ok: true, via: `gateway ${routerDev.network.gateway}` };
+    if (bestMatch) {
+      return { ok: true, via: bestMatch.via, gateway: bestMatch.gateway };
     }
-    return { ok: false, via: '' };
+    if (routerDev.network?.gateway) {
+      return { ok: true, via: `gateway ${routerDev.network.gateway}`, gateway: routerDev.network.gateway };
+    }
+    return { ok: false, via: '', gateway: '' };
   }
 
   /**
    * Simulate an ICMP Echo Request/Reply across physical & logical L1-L3+ state.
-   * Supports per-port VLAN access/trunk, multi-interface routers, Gateway & Static Route checks, and NAT Masquerade.
+   * Supports UTP Straight/Cross validation, Duplicate IP detection, per-port VLAN Access/Trunk,
+   * Router-on-a-Stick dot1q sub-interfaces, multi-router symmetric Static Routing, and NAT Masquerade.
    * @param {string} sourceId
    * @param {string} targetIdOrIp
    * @returns {Object}
@@ -1008,21 +1510,23 @@ export class NetworkSimulator {
       return res;
     }
 
-    const pathRes = this._findShortestPath(src.id, dst.id);
+    const graph = this.buildAdjacencyGraph();
+    let pathRes = this._findShortestPath(src.id, dst.id);
     if (!pathRes) {
+      const l1Fault = this._diagnoseDisconnectedPath(src, dst);
       const res = {
         success: false,
         sourceId: src.id,
         targetId: dst.id,
         targetIp: dst.network?.ip || '',
         hops: [src.id],
-        reason: `Tidak ada jalur fisik kabel/WiFi aktif antara "${src.name}" dan "${dst.name}" (periksa kabel atau port yang shutdown).`,
+        reason: l1Fault?.reason || `Tidak ada jalur fisik kabel/WiFi aktif antara "${src.name}" dan "${dst.name}" (periksa tipe kabel Straight/Cross, status kabel, atau port yang shutdown).`,
         osiLayers: {
-          l1: 'DISCONNECTED — Kabel putus / port shutdown / belum tersambung',
+          l1: l1Fault?.l1 || 'DISCONNECTED — Kabel putus / salah tipe / port shutdown / belum tersambung',
           l2: 'No switched/wireless path',
           l3: 'No route to host'
         },
-        summary: `Destination unreachable: sambungkan kabel & pastikan port UP antara ${src.name} dan ${dst.name}.`
+        summary: l1Fault?.reason || `Destination unreachable: sambungkan kabel & pastikan port UP antara ${src.name} dan ${dst.name}.`
       };
       this.lastResult = res;
       return res;
@@ -1061,13 +1565,84 @@ export class NetworkSimulator {
       return res;
     }
 
-    const hopDevices = pathRes.nodeIds.map((id) => this.deviceManager.getDeviceById(id)).filter(Boolean);
-    const routersInPath = hopDevices.filter((d) => isRouterDevice(d));
-    const hasRouterInPath = routersInPath.length > 0;
-    const srcVlan = Number(srcIfCfg?.vlan || src.network?.vlan || 1);
-    const dstVlan = Number(dstIfCfg?.vlan || dst.network?.vlan || 1);
+    const srcVlan = this.getHostEffectiveVlan(src, firstEdge?.srcPort);
+    const dstVlan = this.getHostEffectiveVlan(dst, lastEdge?.dstPort);
 
-    // Layer 2 Switchport Access / Trunk VLAN Validation hop-by-hop
+    // Duplicate IPv4 Conflict Check on active hosts in the same VLAN/broadcast domain
+    if (src.id !== dst.id && srcNet.ip === dstNet.ip && srcVlan === dstVlan) {
+      const res = {
+        success: false,
+        sourceId: src.id,
+        targetId: dst.id,
+        targetIp: dstNet.ip,
+        hops: [src.id],
+        reason: `Konflik IPv4 (Duplicate IP): "${src.name}" dan "${dst.name}" memakai alamat IP yang sama (${srcNet.ip}).`,
+        osiLayers: { l1: 'OK', l2: 'ARP Conflict — Duplicate IP detected', l3: `FAIL — IP ${srcNet.ip} ganda di jaringan` },
+        summary: `Ping gagal: IP ganda ${srcNet.ip} terdeteksi antara ${src.name} dan ${dst.name}.`
+      };
+      this.lastResult = res;
+      return res;
+    }
+
+    const sameSubnet = srcNet.networkInt === dstNet.networkInt && srcNet.prefix === dstNet.prefix;
+    const needsL3Routing = !sameSubnet || srcVlan !== dstVlan;
+
+    // For Inter-VLAN or Inter-Subnet traffic (e.g. Router-on-a-Stick or Multi-Router Static Routing),
+    // compute true L2 -> L3 -> L2 routed path so traffic actually visits the Default Gateway Router!
+    if (needsL3Routing && src.id !== dst.id) {
+      const routed = this._findRoutedL3Path(graph, src, srcNet, srcVlan, dst, dstNet, dstVlan);
+      if (routed.ok) {
+        pathRes = { nodeIds: routed.nodeIds, edges: routed.edges };
+      } else if (routed.l2Block) {
+        const res = {
+          success: false,
+          sourceId: src.id,
+          targetId: dst.id,
+          targetIp: dstNet.ip,
+          hops: routed.l2Block.hops || [src.id],
+          reason: routed.l2Block.reason,
+          osiLayers: {
+            l1: routed.l2Block.layer === 'l1' ? `DOWN — ${routed.l2Block.reason}` : 'OK',
+            l2: routed.l2Block.layer === 'l2' ? routed.l2Block.reason : 'Blocked by Layer 1',
+            l3: 'Packet dropped sebelum mencapai tujuan'
+          },
+          summary: `Ping diblokir di Layer ${routed.l2Block.layer === 'l1' ? '1' : '2'}: ${routed.l2Block.reason}`
+        };
+        this.lastResult = res;
+        return res;
+      } else if (routed.noRouteRouter && this.hasExplicitInterfaces(routed.noRouteRouter)) {
+        const rtr = routed.noRouteRouter;
+        const res = {
+          success: false,
+          sourceId: src.id,
+          targetId: dst.id,
+          targetIp: dstNet.ip,
+          hops: routed.nodeIds || [src.id, rtr.id],
+          reason: `Router "${rtr.name}" tidak memiliki rute ke ${dstNet.networkStr}/${dstNet.prefix} (tambahkan Static Route atau Default Route 0.0.0.0/0).`,
+          osiLayers: {
+            l1: 'OK',
+            l2: `OK (VLAN ${srcVlan})`,
+            l3: `FAIL — No route to ${dstNet.networkStr}/${dstNet.prefix} on ${rtr.name}`
+          },
+          summary: `Ping gagal: tambahkan route ke ${dstNet.networkStr}/${dstNet.prefix} di ${rtr.name}.`
+        };
+        this.lastResult = res;
+        return res;
+      }
+    }
+
+    const hopDevices = pathRes.nodeIds.map((id) => this.deviceManager.getDeviceById(id)).filter(Boolean);
+    const routersInPath = [];
+    const seenPathRouters = new Set();
+    hopDevices.forEach((d) => {
+      if (isRouterDevice(d) && !seenPathRouters.has(d.id)) {
+        seenPathRouters.add(d.id);
+        routersInPath.push(d);
+      }
+    });
+    const hasRouterInPath = routersInPath.length > 0;
+
+    // Layer 2 Switchport Access / Trunk / dot1q Validation hop-by-hop
     // Walk segment-by-segment; reset active VLAN across L3 router boundary
     let curVlan = srcVlan;
     for (let i = 0; i < pathRes.edges.length; i++) {
@@ -1077,9 +1652,13 @@ export class NetworkSimulator {
       if (!devA || !devB) continue;
 
       if (isRouterDevice(devA) && i > 0) {
-        // Router egress interface determines outgoing VLAN toward destination segment
+        // Router egress interface / dot1q sub-interface determines outgoing VLAN toward destination segment
+        const subIfs = this.getSubInterfacesForPort(devA, edge.srcPort);
+        const dstSub = subIfs.find((s) => s.status !== 'down' && Number(s.vlan) === dstVlan);
         const outIf = this.getEffectiveInterfaceConfig(devA, edge.srcPort);
-        if (outIf?.explicit && outIf.vlan) {
+        if (dstSub) {
+          curVlan = Number(dstSub.vlan);
+        } else if (outIf?.explicit && outIf.vlan && subIfs.length === 0) {
           curVlan = Number(outIf.vlan);
         } else {
           curVlan = dstVlan;
@@ -1107,8 +1686,6 @@ export class NetworkSimulator {
       }
       curVlan = l2Pass.outVlan;
     }
-
-    const sameSubnet = srcNet.networkInt === dstNet.networkInt && srcNet.prefix === dstNet.prefix;
 
     // Inter-subnet requires Router/L3 Gateway
     if (!sameSubnet && !hasRouterInPath) {
@@ -1149,13 +1726,15 @@ export class NetworkSimulator {
       return res;
     }
 
-    // Layer 3+ Gateway, Routing Table & NAT Masquerade validation (when crossing subnets via Router)
+    // Layer 3+ Gateway, Routing Table, Symmetric Return Route & NAT Masquerade validation
     let natNote = '';
-    if (!sameSubnet && hasRouterInPath) {
+    let natTranslated = false;
+    if (needsL3Routing && hasRouterInPath) {
       const firstRouter = routersInPath[0];
+      const lastRouter = routersInPath[routersInPath.length - 1];
       const routerHasMultiIface = this.hasExplicitInterfaces(firstRouter);
 
-      // Validate source client Default Gateway when router uses explicit multi-interface OR client has explicit gateway
+      // Validate source client Default Gateway
       if (!isRouterDevice(src)) {
         const srcGwRaw = String(src.network?.gateway || '').trim();
         if (srcGwRaw) {
@@ -1179,7 +1758,7 @@ export class NetworkSimulator {
             return res;
           }
           if (routerHasMultiIface) {
-            const routerIps = this.getAllDeviceIpEntries(firstRouter).map((e) => e.parsed.ip);
+            const routerIps = this.getAllDeviceIpEntries(firstRouter).filter((e) => e.status !== 'down').map((e) => e.parsed.ip);
             if (routerIps.length > 0 && !routerIps.includes(gwParsed.ip)) {
               const res = {
                 success: false,
@@ -1201,7 +1780,7 @@ export class NetworkSimulator {
           }
         } else if (routerHasMultiIface) {
           const matchingRouterIp = this.getAllDeviceIpEntries(firstRouter)
-            .find((e) => ((e.parsed.ipInt & srcNet.maskInt) >>> 0) === srcNet.networkInt)?.parsed?.ip;
+            .find((e) => e.status !== 'down' && ((e.parsed.ipInt & srcNet.maskInt) >>> 0) === srcNet.networkInt)?.parsed?.ip;
           const res = {
             success: false,
             sourceId: src.id,
@@ -1221,7 +1800,52 @@ export class NetworkSimulator {
         }
       }
 
-      // Validate routing table on explicit multi-interface routers (especially multi-router or ISP hops)
+      // Validate destination client Default Gateway for ICMP Echo Reply when destination is behind explicit-interface router
+      if (!isRouterDevice(dst) && !isIspDevice(dst) && isPrivateIpv4(dstNet.ip) && this.hasExplicitInterfaces(lastRouter)) {
+        const dstGwRaw = String(dst.network?.gateway || '').trim();
+        const dstMatchingIp = this.getAllDeviceIpEntries(lastRouter)
+          .find((e) => e.status !== 'down' && ((e.parsed.ipInt & dstNet.maskInt) >>> 0) === dstNet.networkInt)?.parsed?.ip;
+        if (dstGwRaw) {
+          const dstGwParsed = parseIpv4Cidr(dstGwRaw);
+          if (!dstGwParsed || ((dstGwParsed.ipInt & dstNet.maskInt) >>> 0) !== dstNet.networkInt) {
+            const res = {
+              success: false,
+              sourceId: src.id,
+              targetId: dst.id,
+              targetIp: dstNet.ip,
+              hops: pathRes.nodeIds,
+              reason: `Echo Reply gagal kembali: Default Gateway "${dstGwRaw}" pada tujuan "${dst.name}" salah subnet (seharusnya ${dstMatchingIp || dstNet.networkStr}).`,
+              osiLayers: {
+                l1: `OK (${pathRes.edges.length} hop fisik)`,
+                l2: `OK (VLAN ${srcVlan} -> ${dstVlan})`,
+                l3: `FAIL — Return path gagal: Gateway ${dst.name} tidak valid`
+              },
+              summary: `Request timed out: perbaiki Default Gateway pada ${dst.name}.`
+            };
+            this.lastResult = res;
+            return res;
+          }
+        } else if (dstMatchingIp && Object.values(this.getDeviceInterfacesMap(lastRouter)).some((c) => c?.isSubInterface)) {
+          const res = {
+            success: false,
+            sourceId: src.id,
+            targetId: dst.id,
+            targetIp: dstNet.ip,
+            hops: pathRes.nodeIds,
+            reason: `Echo Reply gagal kembali: Default Gateway pada tujuan "${dst.name}" belum diisi (set ke ${dstMatchingIp}).`,
+            osiLayers: {
+              l1: `OK (${pathRes.edges.length} hop fisik)`,
+              l2: `OK (VLAN ${srcVlan} -> ${dstVlan})`,
+              l3: `FAIL — Return path gagal: Default Gateway ${dst.name} kosong`
+            },
+            summary: `Request timed out: atur Default Gateway pada ${dst.name} ke ${dstMatchingIp}.`
+          };
+          this.lastResult = res;
+          return res;
+        }
+      }
+
+      // Validate forward routing table on every explicit-interface router
       for (const rtr of routersInPath) {
         if (!this.hasExplicitInterfaces(rtr)) continue;
         const routeCheck = this._routerHasRouteTo(rtr, dstNet);
@@ -1232,7 +1856,7 @@ export class NetworkSimulator {
             targetId: dst.id,
             targetIp: dstNet.ip,
             hops: pathRes.nodeIds.slice(0, pathRes.nodeIds.indexOf(rtr.id) + 1),
-            reason: `Router "${rtr.name}" tidak memiliki rute ke ${dstNet.networkStr}/${dstNet.prefix} (tambahkan Static/Default Route 0.0.0.0/0).`,
+            reason: `Router "${rtr.name}" tidak memiliki rute ke ${dstNet.networkStr}/${dstNet.prefix} (tambahkan Static/Default Route).`,
             osiLayers: {
               l1: `OK (${pathRes.edges.length} hop fisik)`,
               l2: `OK (VLAN ${srcVlan})`,
@@ -1248,7 +1872,7 @@ export class NetworkSimulator {
       // NAT Masquerade enforcement when Private LAN client pings ISP/Cloud/Public IP
       const targetIsExternal = isIspDevice(dst) || !isPrivateIpv4(dstNet.ip);
       if (targetIsExternal && isPrivateIpv4(srcNet.ip) && !isRouterDevice(src)) {
-        const edgeRouter = routersInPath[routersInPath.length - 1];
+        const edgeRouter = lastRouter;
         if (this.hasExplicitInterfaces(edgeRouter) || edgeRouter.network?.nat !== undefined) {
           const natActive = Boolean(
             edgeRouter.network?.nat?.masquerade ||
@@ -1273,7 +1897,36 @@ export class NetworkSimulator {
             return res;
           }
           if (natActive) {
+            natTranslated = true;
             natNote = ` [NAT Masquerade via ${edgeRouter.name}]`;
+          }
+        }
+      }
+
+      // Symmetric Return-Route validation across multi-router topologies (e.g. R1 <-> R2)
+      // Skipped beyond a router that already translated source via NAT Masquerade
+      if (routersInPath.length >= 2 && !natTranslated) {
+        for (let rIdx = 1; rIdx < routersInPath.length; rIdx++) {
+          const retRtr = routersInPath[rIdx];
+          if (!this.hasExplicitInterfaces(retRtr)) continue;
+          const retCheck = this._routerHasRouteTo(retRtr, srcNet);
+          if (!retCheck.ok) {
+            const res = {
+              success: false,
+              sourceId: src.id,
+              targetId: dst.id,
+              targetIp: dstNet.ip,
+              hops: pathRes.nodeIds,
+              reason: `Rute balik (Return Route) tidak ditemukan di router "${retRtr.name}" menuju ${srcNet.networkStr}/${srcNet.prefix}. Tambahkan Static Route di ${retRtr.name} agar balasan Ping dapat kembali.`,
+              osiLayers: {
+                l1: `OK (${pathRes.edges.length} hop fisik)`,
+                l2: `OK (VLAN ${srcVlan} -> ${dstVlan})`,
+                l3: `FAIL — Return route ke ${srcNet.networkStr}/${srcNet.prefix} belum ada di ${retRtr.name}`
+              },
+              summary: `Request timed out: tambahkan Static Route balik ke ${srcNet.networkStr}/${srcNet.prefix} di ${retRtr.name}.`
+            };
+            this.lastResult = res;
+            return res;
           }
         }
       }
@@ -1333,8 +1986,456 @@ export class NetworkSimulator {
   }
 
   /**
-   * Simulate an HTTP/HTTPS Web Browser request & DNS domain lookup from an end-device (e.g. Smartphone Browser).
-   * Validates Device Power, L1/L2 link state, DNS configuration, target Server/ISP/Host resolution, and real L3 routing via simulatePing().
+   * Return normalized Server/Network Services configuration (HTTP Web Server & DNS Server).
+   */
+  getDeviceServices(dev) {
+    const raw = dev?.network?.services || {};
+    const t = String(dev?.type || '').toLowerCase();
+    const defaultHttpOn = t === 'server' || isIspDevice(dev);
+    return {
+      http: {
+        enabled: raw.http?.enabled !== undefined ? Boolean(raw.http.enabled) : defaultHttpOn,
+        title: String(raw.http?.title || (t === 'server' ? `Web Server — ${dev?.name || 'Server'}` : (dev?.name || 'Web Host'))),
+        htmlContent: String(raw.http?.htmlContent || `<h1>Selamat Datang di ${dev?.name || 'Server Web'}</h1><p>Layanan HTTP berjalan normal pada IP ${dev?.network?.ip || '-'}.</p>`)
+      },
+      dns: {
+        enabled: raw.dns?.enabled !== undefined ? Boolean(raw.dns.enabled) : false,
+        records: Array.isArray(raw.dns?.records) ? raw.dns.records.map((r) => ({
+          domain: String(r.domain || '').trim().toLowerCase(),
+          type: String(r.type || 'A').toUpperCase(),
+          ip: String(r.ip || r.target || '').trim()
+        })).filter((r) => r.domain && r.ip) : []
+      }
+    };
+  }
+
+  /**
+   * Configure HTTP/Web Server service on a device (e.g. Server-PT).
+   */
+  setHttpService(deviceId, { enabled, title, htmlContent } = {}) {
+    const dev = this.deviceManager?.getDeviceById?.(deviceId);
+    if (!dev) return null;
+    const prev = this.getDeviceServices(dev);
+    const nextHttp = {
+      enabled: enabled !== undefined ? Boolean(enabled) : prev.http.enabled,
+      title: title !== undefined ? String(title).trim() : prev.http.title,
+      htmlContent: htmlContent !== undefined ? String(htmlContent) : prev.http.htmlContent
+    };
+    const updated = this.deviceManager.updateDevice(deviceId, {
+      network: { services: { ...(dev.network?.services || {}), http: nextHttp } }
+    });
+    eventBus.emit('simulator:config-updated', { deviceId, service: 'http', config: nextHttp });
+    return updated;
+  }
+
+  /**
+   * Configure DNS Server service toggle and/or full records list.
+   */
+  setDnsService(deviceId, { enabled, records } = {}) {
+    const dev = this.deviceManager?.getDeviceById?.(deviceId);
+    if (!dev) return null;
+    const prev = this.getDeviceServices(dev);
+    const nextDns = {
+      enabled: enabled !== undefined ? Boolean(enabled) : prev.dns.enabled,
+      records: Array.isArray(records) ? records : prev.dns.records
+    };
+    const updated = this.deviceManager.updateDevice(deviceId, {
+      network: { services: { ...(dev.network?.services || {}), dns: nextDns } }
+    });
+    eventBus.emit('simulator:config-updated', { deviceId, service: 'dns', config: nextDns });
+    return updated;
+  }
+
+  /**
+   * Add or update a DNS record (Type A or CNAME) on a DNS Server device.
+   */
+  addDnsRecord(deviceId, { domain = '', type = 'A', ip = '' } = {}) {
+    const dev = this.deviceManager?.getDeviceById?.(deviceId);
+    if (!dev) return null;
+    const cleanDomain = String(domain || '').trim().toLowerCase().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+    const cleanType = String(type || 'A').toUpperCase() === 'CNAME' ? 'CNAME' : 'A';
+    const cleanVal = String(ip || '').trim();
+    if (!cleanDomain || !cleanVal) return null;
+    if (cleanType === 'A' && !parseIpv4Cidr(cleanVal)) return null;
+
+    const prev = this.getDeviceServices(dev);
+    const records = [...prev.dns.records];
+    const idx = records.findIndex((r) => r.domain === cleanDomain && r.type === cleanType);
+    const rec = { domain: cleanDomain, type: cleanType, ip: cleanVal };
+    if (idx >= 0) records[idx] = rec;
+    else records.push(rec);
+
+    const enabled = dev.network?.services?.dns?.enabled !== undefined ? Boolean(dev.network.services.dns.enabled) : true;
+    return this.setDnsService(deviceId, { enabled, records });
+  }
+
+  /**
+   * Remove a DNS record by index on a DNS Server device.
+   */
+  removeDnsRecord(deviceId, index) {
+    const dev = this.deviceManager?.getDeviceById?.(deviceId);
+    if (!dev) return null;
+    const prev = this.getDeviceServices(dev);
+    const records = [...prev.dns.records];
+    if (index < 0 || index >= records.length) return dev;
+    records.splice(index, 1);
+    return this.setDnsService(deviceId, { enabled: prev.dns.enabled, records });
+  }
+
+  /**
+   * Configure Wi-Fi Access Point parameters (SSID, security Open/WPA2, password, channel).
+   * Mirrors SSID to `wirelessCoverage` for backward compatibility with Jobsheet JS-4.
+   */
+  configureAccessPointWifi(deviceId, { ssid, security, password, channel, enabled } = {}) {
+    const dev = this.deviceManager?.getDeviceById?.(deviceId);
+    if (!dev) return null;
+    const prev = dev.network?.wireless || {};
+    const nextEnabled = enabled !== undefined ? Boolean(enabled) : (prev.enabled !== undefined ? Boolean(prev.enabled) : true);
+    const nextSsid = ssid !== undefined ? String(ssid).trim() : String(prev.ssid || dev.wirelessCoverage?.ssid || dev.name || 'WiFi-AP');
+    const nextSec = (security === 'wpa2' || security === 'open') ? security : (prev.security || 'open');
+    const nextPass = password !== undefined ? String(password) : String(prev.password || '');
+    const nextCh = channel !== undefined ? Math.max(1, Number(channel) || 6) : Number(prev.channel || 6);
+
+    const nextWireless = {
+      enabled: nextEnabled,
+      ssid: nextSsid,
+      security: nextSec,
+      password: nextPass,
+      channel: nextCh
+    };
+    const updated = this.deviceManager.updateDevice(deviceId, {
+      network: { wireless: nextWireless },
+      wirelessCoverage: {
+        ...(dev.wirelessCoverage || { radiusMeters: 25 }),
+        enabled: nextEnabled,
+        ssid: nextSsid
+      }
+    });
+    eventBus.emit('simulator:config-updated', { deviceId, wireless: nextWireless });
+    return updated;
+  }
+
+  /**
+   * Associate a wireless client (Laptop / Smartphone) to an Access Point with optional WPA2 validation
+   * and automatic wireless-link creation + optional DHCP lease.
+   */
+  connectWirelessClient(clientId, apId, { password = '', autoDhcp = false } = {}) {
+    const client = this.deviceManager?.getDeviceById?.(clientId);
+    const ap = this.deviceManager?.getDeviceById?.(apId);
+    if (!client || !ap) return { ok: false, reason: 'Perangkat klien atau Access Point tidak ditemukan.' };
+    if (client.status === 'offline') return { ok: false, reason: `Perangkat "${client.name}" sedang Power OFF.` };
+    if (ap.status === 'offline') return { ok: false, reason: `Access Point "${ap.name}" sedang Power OFF.` };
+
+    const apWifi = ap.network?.wireless || {};
+    if (apWifi.enabled === false || ap.wirelessCoverage?.enabled === false) {
+      return { ok: false, reason: `Radio Wi-Fi pada "${ap.name}" sedang OFF.` };
+    }
+    const apSsid = String(apWifi.ssid || ap.wirelessCoverage?.ssid || ap.name || 'WiFi-AP').trim();
+    const apSec = String(apWifi.security || 'open').toLowerCase();
+    const apPass = String(apWifi.password || '');
+
+    if (apSec === 'wpa2' && apPass && String(password) !== apPass) {
+      return { ok: false, reason: `Password Wi-Fi WPA2 untuk SSID "${apSsid}" salah!` };
+    }
+
+    // Save client Wi-Fi profile
+    const wifiProfile = {
+      connected: true,
+      apId: ap.id,
+      ssid: apSsid,
+      security: apSec,
+      password: String(password || '')
+    };
+    this.deviceManager.updateDevice(client.id, { network: { wifi: wifiProfile } });
+
+    // Ensure wlan0 interface is UP
+    const clientPorts = this.getDevicePortList(client);
+    const wlanPort = clientPorts.find((p) => String(p.type || '').toLowerCase() === 'wireless' || /^wlan/i.test(p.name || ''))?.name || 'wlan0';
+    this.setInterfaceConfig(client.id, wlanPort, { status: 'up' });
+
+    // Replace any existing wireless-link cable from this client with link to target AP
+    const existingCables = this.cableManager?.getConnectionsByDeviceId?.(client.id) || [];
+    let alreadyLinkedToAp = false;
+    existingCables.forEach((c) => {
+      const cat = String(c.cableCategory || '').toLowerCase();
+      if (cat !== 'wireless-link' && c.type !== 'wireless') return;
+      const peerId = c.source === client.id ? c.destination : c.source;
+      if (peerId === ap.id) {
+        alreadyLinkedToAp = true;
+      } else {
+        (this.cableManager?.deleteConnection || this.cableManager?.removeConnection)?.call(this.cableManager, c.id);
+      }
+    });
+
+    if (!alreadyLinkedToAp && this.cableManager?.addConnection) {
+      const apPorts = this.getDevicePortList(ap);
+      const apWlan = apPorts.find((p) => String(p.type || '').toLowerCase() === 'wireless' || /^wlan/i.test(p.name || ''))?.name || 'wlan0';
+      this.cableManager.addConnection({
+        name: `${client.name} (${wlanPort}) <-> ${ap.name} (${apWlan})`,
+        source: client.id,
+        destination: ap.id,
+        type: 'wireless',
+        cableCategory: 'wireless-link',
+        status: 'active',
+        details: { portSource: wlanPort, portDestination: apWlan, ssid: apSsid }
+      });
+    }
+
+    let dhcpResult = null;
+    if (autoDhcp || client.network?.connectionMode === 'dhcp') {
+      dhcpResult = this.requestDhcpLease(client.id, wlanPort);
+    }
+
+    eventBus.emit('simulator:wifi-connected', { clientId: client.id, apId: ap.id, ssid: apSsid, dhcpResult });
+    return { ok: true, ssid: apSsid, apId: ap.id, dhcpResult, reason: `Terhubung ke Wi-Fi "${apSsid}" (${ap.name}).` };
+  }
+
+  /**
+   * Disconnect a wireless client from its current Wi-Fi Access Point.
+   */
+  disconnectWirelessClient(clientId) {
+    const client = this.deviceManager?.getDeviceById?.(clientId);
+    if (!client) return false;
+    this.deviceManager.updateDevice(client.id, {
+      network: { wifi: { ...(client.network?.wifi || {}), connected: false, apId: '' } }
+    });
+    const existingCables = this.cableManager?.getConnectionsByDeviceId?.(client.id) || [];
+    existingCables.forEach((c) => {
+      if (String(c.cableCategory || '').toLowerCase() === 'wireless-link' || c.type === 'wireless') {
+        (this.cableManager?.deleteConnection || this.cableManager?.removeConnection)?.call(this.cableManager, c.id);
+      }
+    });
+    return true;
+  }
+
+  /**
+   * Resolve a domain name using the source host's configured DNS Server (custom A/CNAME records,
+   * L3 reachability check, DNS service ON/OFF validation) with fallback to local hostname & ISP.
+   */
+  resolveDnsDomain(sourceId, rawDomain = '') {
+    const src = this._findDevice(sourceId);
+    const host = String(rawDomain || '').trim().toLowerCase().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').replace(/:\d+$/, '');
+    if (!src || !host) {
+      return { ok: false, code: 'ERR_INVALID_URL', title: 'Domain Tidak Valid', reason: 'Alamat domain tidak valid.' };
+    }
+
+    const allDevices = this.deviceManager?.getAllDevices?.() || [];
+    const dnsServerIp = String(src.network?.dns || '').trim();
+
+    const lookupInRecords = (dnsDev, queryHost) => {
+      const svcs = this.getDeviceServices(dnsDev);
+      if (!svcs.dns.enabled) return { serviceOff: true, found: null };
+      let current = queryHost;
+      for (let hop = 0; hop < 4; hop++) {
+        const recA = svcs.dns.records.find((r) => r.domain === current && r.type === 'A');
+        if (recA) return { serviceOff: false, found: recA };
+        const recCname = svcs.dns.records.find((r) => r.domain === current && r.type === 'CNAME');
+        if (recCname) {
+          current = recCname.ip.toLowerCase();
+          continue;
+        }
+        break;
+      }
+      return { serviceOff: false, found: null };
+    };
+
+    // 1. Query explicit DNS Server device matching `src.network.dns`
+    if (dnsServerIp) {
+      const dnsDev = this._findDevice(dnsServerIp);
+      if (dnsDev && dnsDev.id !== src.id && (dnsDev.network?.services?.dns !== undefined || String(dnsDev.type || '').toLowerCase() === 'server')) {
+        // Verify L3 reachability to DNS Server
+        const dnsPing = this.simulatePing(src.id, dnsServerIp);
+        if (!dnsPing.success) {
+          return {
+            ok: false,
+            code: 'DNS_PROBE_FINISHED_NO_INTERNET',
+            title: 'DNS Server Tidak Terjangkau',
+            dnsServer: dnsServerIp,
+            reason: `DNS Server (${dnsServerIp} / ${dnsDev.name}) tidak dapat dijangkau: ${dnsPing.reason || dnsPing.summary}`,
+            osiLayers: dnsPing.osiLayers
+          };
+        }
+
+        if (dnsDev.network?.services?.dns !== undefined) {
+          const res = lookupInRecords(dnsDev, host);
+          if (res.serviceOff) {
+            return {
+              ok: false,
+              code: 'DNS_PROBE_FINISHED_BAD_CONFIG',
+              title: 'Layanan DNS Server Nonaktif',
+              dnsServer: dnsServerIp,
+              reason: `Layanan DNS pada "${dnsDev.name}" (${dnsServerIp}) sedang OFF. Aktifkan layanan DNS di tab Services -> DNS.`,
+              osiLayers: { l1: 'OK', l2: 'OK', l3: `DNS Service OFF pada ${dnsServerIp}` }
+            };
+          }
+          if (res.found) {
+            const targetDev = this._findDevice(res.found.ip);
+            return {
+              ok: true,
+              domain: host,
+              resolvedIp: res.found.ip,
+              targetDev,
+              dnsServerIp,
+              dnsServerName: dnsDev.name,
+              resolvedVia: `DNS ${dnsServerIp} (${res.found.type} Record)`
+            };
+          }
+          // If local DNS server has explicit DNS enabled and domain is local, do not silently fake it
+          if (/\.(local|lan|internal)$/i.test(host)) {
+            return {
+              ok: false,
+              code: 'DNS_PROBE_FINISHED_NXDOMAIN',
+              title: 'Record DNS Tidak Ditemukan',
+              dnsServer: dnsServerIp,
+              reason: `Domain "${host}" belum terdaftar di DNS Server ${dnsDev.name} (${dnsServerIp}). Tambahkan A Record di tab Services -> DNS.`,
+              osiLayers: { l1: 'OK', l2: 'OK', l3: `NXDOMAIN — ${host} tidak ada di ${dnsServerIp}` }
+            };
+          }
+        }
+      }
+    }
+
+    // 2. Check any other DNS-enabled server in topology (e.g. Public DNS / ISP forwarding for www.internet.sim)
+    if (dnsServerIp) {
+      for (const cand of allDevices) {
+        if (!cand || cand.id === src.id || cand.status === 'offline' || cand.network?.services?.dns?.enabled !== true) continue;
+        const res = lookupInRecords(cand, host);
+        if (res.found) {
+          const targetDev = this._findDevice(res.found.ip);
+          return {
+            ok: true,
+            domain: host,
+            resolvedIp: res.found.ip,
+            targetDev,
+            dnsServerIp,
+            dnsServerName: cand.name,
+            resolvedVia: `DNS ${dnsServerIp} -> ${cand.name} (${res.found.type} Record)`
+          };
+        }
+      }
+    }
+
+    // 3. Direct match against any device's explicit domain, hostname, or name slug
+    const slugify = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9.-]+/g, '-').replace(/^-+|-+$/g, '');
+    const hostBase = host.replace(/\.(local|lan|internal)$/i, '');
+    const directHostDev = allDevices.find((d) => {
+      if (!d || d.id === src.id) return false;
+      const devDomain = String(d.network?.domain || '').trim().toLowerCase();
+      const devHost = String(d.network?.hostname || '').trim().toLowerCase();
+      const devSlug = slugify(d.name);
+      return (
+        (devDomain && (devDomain === host || host.endsWith(`.${devDomain}`))) ||
+        (devHost && (devHost === host || devHost === hostBase)) ||
+        (devSlug && (devSlug === host || devSlug === hostBase))
+      );
+    }) || null;
+
+    if (directHostDev) {
+      return {
+        ok: true,
+        domain: host,
+        resolvedIp: directHostDev.network?.ip || '',
+        targetDev: directHostDev,
+        dnsServerIp: dnsServerIp || 'Local Hostname',
+        dnsServerName: directHostDev.name,
+        resolvedVia: dnsServerIp ? `DNS ${dnsServerIp}` : 'Local Hostname'
+      };
+    }
+
+    // 4. Legacy school/public fallback (preserves 100% compatibility with SMKN 1 Beringin & Smartphone tests)
+    const schoolDomainRe = /(^|\.)(smkn1beringin\.sch\.id|sekolah\.local|sekolah\.sch\.id|lms\.local|siakad\.sch\.id|server\.local|portal\.local)$/i;
+    const publicDomainRe = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
+
+    if (schoolDomainRe.test(host)) {
+      const schoolServer = allDevices.find((d) => d && d.id !== src.id && String(d.type || '').toLowerCase() === 'server') || null;
+      if (schoolServer) {
+        if (schoolServer.network?.services?.dns !== undefined && !schoolServer.network.services.dns.enabled) {
+          return {
+            ok: false,
+            code: 'DNS_PROBE_FINISHED_BAD_CONFIG',
+            title: 'Layanan DNS Server Nonaktif',
+            dnsServer: dnsServerIp || '-',
+            reason: `Domain "${host}" membutuhkan DNS Server aktif. Aktifkan DNS di Server dan isi DNS Server pada klien.`,
+            osiLayers: { l1: 'OK', l2: 'OK', l3: 'DNS Server tidak aktif' }
+          };
+        }
+        return {
+          ok: true,
+          domain: host,
+          resolvedIp: schoolServer.network?.ip || '',
+          targetDev: schoolServer,
+          dnsServerIp: dnsServerIp || 'DNS Internal Sekolah',
+          dnsServerName: schoolServer.name,
+          resolvedVia: dnsServerIp ? `DNS ${dnsServerIp}` : 'DNS Internal Sekolah'
+        };
+      }
+      const ispDev = allDevices.find((d) => d && d.id !== src.id && isIspDevice(d)) || null;
+      if (ispDev) {
+        if (!dnsServerIp) {
+          return {
+            ok: false,
+            code: 'DNS_PROBE_FINISHED_BAD_CONFIG',
+            title: 'DNS Server Belum Diatur',
+            dnsServer: '-',
+            reason: `Alamat domain "${host}" memerlukan DNS Server. Buka Pengaturan IP dan isi DNS (contoh: 8.8.8.8 atau IP Server DNS).`,
+            osiLayers: { l1: 'OK', l2: 'OK', l3: 'DNS Lookup gagal — DNS Server kosong' }
+          };
+        }
+        return {
+          ok: true,
+          domain: host,
+          resolvedIp: ispDev.network?.ip || '',
+          targetDev: ispDev,
+          dnsServerIp,
+          dnsServerName: ispDev.name,
+          resolvedVia: `DNS ${dnsServerIp}`
+        };
+      }
+    } else if (publicDomainRe.test(host)) {
+      if (!dnsServerIp) {
+        return {
+          ok: false,
+          code: 'DNS_PROBE_FINISHED_BAD_CONFIG',
+          title: 'DNS Server Belum Diatur',
+          dnsServer: '-',
+          reason: `Domain "${host}" tidak dapat diterjemahkan ke IP karena DNS Server masih kosong. Atur DNS (mis. 8.8.8.8 atau IP Server DNS) pada Setelan IP.`,
+          osiLayers: { l1: 'OK', l2: 'OK', l3: 'DNS Lookup gagal — DNS belum diisi' }
+        };
+      }
+      // Prefer a Public Web Server (non-private IP like 203.0.113.10) if one exists, else Cloud/ISP, else Server
+      const publicServer = allDevices.find((d) =>
+        d && d.id !== src.id && String(d.type || '').toLowerCase() === 'server' && d.network?.ip && !isPrivateIpv4(d.network.ip)
+      ) || null;
+      const ispDev = publicServer
+        || allDevices.find((d) => d && d.id !== src.id && isIspDevice(d))
+        || allDevices.find((d) => d && d.id !== src.id && String(d.type || '').toLowerCase() === 'server')
+        || null;
+      if (ispDev) {
+        return {
+          ok: true,
+          domain: host,
+          resolvedIp: ispDev.network?.ip || '',
+          targetDev: ispDev,
+          dnsServerIp,
+          dnsServerName: ispDev.name,
+          resolvedVia: `DNS ${dnsServerIp}`
+        };
+      }
+    }
+
+    return {
+      ok: false,
+      code: 'DNS_PROBE_FINISHED_NXDOMAIN',
+      title: 'Alamat Domain Tidak Ditemukan',
+      dnsServer: dnsServerIp || '-',
+      reason: `Domain "${host}" tidak ditemukan di jaringan topologi. Tambahkan record DNS di Server Layanan atau hubungkan Cloud / ISP Internet.`,
+      osiLayers: { l1: 'OK', l2: 'OK', l3: `NXDOMAIN — ${host} tidak terdaftar` }
+    };
+  }
+
+  /**
+   * Simulate an HTTP/HTTPS Web Browser request & DNS domain lookup from ANY end-device (PC, Laptop, Smartphone).
+   * Validates Power, L1/L2 link (wired/Wi-Fi/4G/5G), real DNS Server resolution, L3 routing/NAT, and target HTTP service.
    * @param {string} sourceId
    * @param {string} rawUrl
    * @returns {Object}
@@ -1366,7 +2467,7 @@ export class NetworkSimulator {
         success: false,
         code: 'ERR_INVALID_URL',
         title: 'Alamat URL Kosong',
-        reason: 'Masukkan alamat domain (mis. smkn1beringin.sch.id, google.com) atau IP server tujuan.'
+        reason: 'Masukkan alamat domain (mis. www.sekolah.local, smkn1beringin.sch.id, google.com) atau IP server tujuan.'
       };
     }
 
@@ -1392,11 +2493,13 @@ export class NetworkSimulator {
       };
     }
 
-    // Check active physical/wireless/cellular links & interface admin state on source device
+    // Check active physical/wireless/cellular links (both cables and AP wireless coverage graph!)
+    const graph = this.buildAdjacencyGraph();
+    const activeEdges = graph.get(src.id) || [];
     const srcCables = this.cableManager?.getConnectionsByDeviceId?.(src.id) || [];
     const activeSrcCables = srcCables.filter((c) => c && c.status !== 'damaged' && c.status !== 'inactive');
 
-    if (activeSrcCables.length === 0) {
+    if (activeEdges.length === 0 && activeSrcCables.length === 0) {
       const isPhone = String(src.type || '').toLowerCase() === 'smartphone';
       return {
         success: false,
@@ -1406,49 +2509,43 @@ export class NetworkSimulator {
         url: fullUrl,
         reason: isPhone
           ? `"${src.name}" belum terhubung ke Access Point (Wi-Fi) maupun Tower BTS (4G/5G) di Mode Topologi.`
-          : `"${src.name}" belum tersambung ke Switch atau Router di Mode Topologi.`,
+          : `"${src.name}" belum tersambung ke Switch, Router, atau Access Point di Mode Topologi.`,
         osiLayers: { l1: 'DISCONNECTED — Belum ada tautan aktif', l2: 'No link', l3: 'Unreachable' }
       };
     }
 
-    const upSrcCables = activeSrcCables.filter((c) => {
-      const boundPort = c.source === src.id ? c.details?.portSource : c.details?.portDestination;
-      if (!boundPort) return true;
-      const cfg = this.getEffectiveInterfaceConfig(src, boundPort);
-      return cfg?.status !== 'down';
-    });
-
-    if (upSrcCables.length === 0) {
+    if (activeEdges.length === 0) {
+      const l1Fault = this._diagnoseDisconnectedPath(src, src);
       const isPhone = String(src.type || '').toLowerCase() === 'smartphone';
       return {
         success: false,
         code: 'ERR_INTERNET_DISCONNECTED',
-        title: isPhone ? 'Wi-Fi & Data Seluler Dimatikan' : 'Antarmuka Jaringan Dimatikan',
+        title: l1Fault ? 'Tautan Jaringan Bermasalah' : (isPhone ? 'Wi-Fi & Data Seluler Dimatikan' : 'Antarmuka Jaringan Dimatikan'),
         host,
         url: fullUrl,
-        reason: isPhone
+        reason: l1Fault?.reason || (isPhone
           ? `Wi-Fi (wlan0) dan Data Seluler (cell0) pada "${src.name}" sedang OFF. Aktifkan salah satunya di Setelan HP.`
-          : `Port jaringan pada "${src.name}" sedang shutdown/OFF.`,
-        osiLayers: { l1: 'DOWN — Seluruh antarmuka aktif dimatikan', l2: 'Disconnected', l3: 'No route' }
+          : `Port jaringan pada "${src.name}" sedang shutdown/OFF atau kabel salah tipe.`),
+        osiLayers: { l1: l1Fault?.l1 || 'DOWN — Seluruh antarmuka aktif dimatikan', l2: 'Disconnected', l3: 'No route' }
       };
     }
 
     // Determine active transport label (Wi-Fi / 5G NR / 4G LTE / RJ45 LAN)
-    const primaryUpCable = upSrcCables[0];
-    const primaryUpCat = String(primaryUpCable?.cableCategory || '').toLowerCase();
+    const primaryEdge = activeEdges[0];
+    const primaryUpCat = String(primaryEdge?.cableCategory || primaryEdge?.medium || '').toLowerCase();
     const transportLabel = primaryUpCat === 'cellular-5g'
       ? '5G NR (Tower BTS)'
       : primaryUpCat === 'cellular-4g'
         ? '4G LTE (Tower BTS)'
-        : primaryUpCat === 'wireless-link'
+        : (primaryUpCat === 'wireless-link' || primaryUpCat === 'wireless')
           ? 'Wi-Fi'
           : 'RJ45 LAN';
 
-    const allDevices = this.deviceManager?.getAllDevices?.() || [];
     const isDirectIp = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
     const dnsServer = String(src.network?.dns || '').trim();
 
     let targetDev = null;
+    let resolvedIp = isDirectIp ? host : '';
     let resolvedVia = 'Direct IP';
 
     if (isDirectIp) {
@@ -1467,91 +2564,39 @@ export class NetworkSimulator {
         };
       }
     } else {
-      const slugify = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9.-]+/g, '-').replace(/^-+|-+$/g, '');
-      const hostBase = host.replace(/\.(local|lan|internal)$/i, '');
-
-      // 1. Direct match against any device's explicit domain, hostname, or name slug
-      targetDev = allDevices.find((d) => {
-        if (!d || d.id === src.id) return false;
-        const devDomain = String(d.network?.domain || '').trim().toLowerCase();
-        const devHost = String(d.network?.hostname || '').trim().toLowerCase();
-        const devSlug = slugify(d.name);
-        return (
-          (devDomain && (devDomain === host || host.endsWith(`.${devDomain}`))) ||
-          (devHost && (devHost === host || devHost === hostBase)) ||
-          (devSlug && (devSlug === host || devSlug === hostBase))
-        );
-      }) || null;
-
-      const schoolDomainRe = /(^|\.)(smkn1beringin\.sch\.id|sekolah\.local|sekolah\.sch\.id|lms\.local|siakad\.sch\.id|server\.local|portal\.local)$/i;
-      const publicDomainRe = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
-
-      if (targetDev) {
-        resolvedVia = dnsServer ? `DNS ${dnsServer}` : 'Local Hostname';
-      } else if (schoolDomainRe.test(host)) {
-        // School / internal web domains map to Server Layanan (or ISP fallback if no Server present)
-        const schoolServer = allDevices.find((d) => d && d.id !== src.id && String(d.type || '').toLowerCase() === 'server') || null;
-        if (schoolServer) {
-          targetDev = schoolServer;
-          resolvedVia = dnsServer ? `DNS ${dnsServer}` : 'DNS Internal Sekolah';
-        } else {
-          const ispDev = allDevices.find((d) => d && d.id !== src.id && isIspDevice(d)) || null;
-          if (ispDev) {
-            if (!dnsServer) {
-              return {
-                success: false,
-                code: 'DNS_PROBE_FINISHED_BAD_CONFIG',
-                title: 'DNS Server Belum Diatur',
-                host,
-                url: fullUrl,
-                dnsServer: '-',
-                reason: `Alamat domain "${host}" memerlukan DNS Server. Buka Pengaturan IP di HP dan isi DNS (contoh: 8.8.8.8 atau IP Server DNS).`,
-                osiLayers: { l1: 'OK', l2: 'OK', l3: 'DNS Lookup gagal — DNS Server kosong' }
-              };
-            }
-            targetDev = ispDev;
-            resolvedVia = `DNS ${dnsServer}`;
-          }
-        }
-      } else if (publicDomainRe.test(host)) {
-        // Public Internet domains require DNS server + reachable Cloud/ISP Internet (or Web Server)
-        if (!dnsServer) {
-          return {
-            success: false,
-            code: 'DNS_PROBE_FINISHED_BAD_CONFIG',
-            title: 'DNS Server Belum Diatur',
-            host,
-            url: fullUrl,
-            dnsServer: '-',
-            reason: `Domain "${host}" tidak dapat diterjemahkan ke IP karena DNS Server pada HP masih kosong. Atur DNS (mis. 8.8.8.8) di menu Setelan IP.`,
-            osiLayers: { l1: 'OK', l2: 'OK', l3: 'DNS Lookup gagal — DNS belum diisi' }
-          };
-        }
-        const ispDev = allDevices.find((d) => d && d.id !== src.id && isIspDevice(d))
-          || allDevices.find((d) => d && d.id !== src.id && String(d.type || '').toLowerCase() === 'server')
-          || null;
-        if (ispDev) {
-          targetDev = ispDev;
-          resolvedVia = `DNS ${dnsServer}`;
-        }
+      const dnsRes = this.resolveDnsDomain(src.id, host);
+      if (!dnsRes.ok) {
+        return {
+          success: false,
+          code: dnsRes.code || 'DNS_PROBE_FINISHED_NXDOMAIN',
+          title: dnsRes.title || 'Alamat Domain Tidak Ditemukan',
+          host,
+          url: fullUrl,
+          dnsServer: dnsRes.dnsServer || dnsServer || '-',
+          reason: dnsRes.reason,
+          osiLayers: dnsRes.osiLayers || { l1: 'OK', l2: 'OK', l3: `DNS gagal untuk ${host}` }
+        };
       }
-
+      targetDev = dnsRes.targetDev;
+      resolvedIp = dnsRes.resolvedIp || targetDev?.network?.ip || '';
+      resolvedVia = dnsRes.resolvedVia || (dnsServer ? `DNS ${dnsServer}` : 'DNS');
       if (!targetDev) {
         return {
           success: false,
-          code: 'DNS_PROBE_FINISHED_NXDOMAIN',
-          title: 'Alamat Domain Tidak Ditemukan',
+          code: 'ERR_ADDRESS_UNREACHABLE',
+          title: 'Host Web Tidak Ditemukan',
           host,
           url: fullUrl,
-          dnsServer: dnsServer || '-',
-          reason: `Domain "${host}" tidak ditemukan di jaringan topologi. Tambahkan perangkat Server Layanan atau Cloud / ISP Internet lalu hubungkan ke jaringan.`,
-          osiLayers: { l1: 'OK', l2: 'OK', l3: `NXDOMAIN — ${host} tidak terdaftar` }
+          resolvedIp,
+          dnsServer: resolvedVia,
+          reason: `DNS menerjemahkan "${host}" ke ${resolvedIp}, tetapi tidak ada perangkat aktif dengan IP ${resolvedIp}.`,
+          osiLayers: { l1: 'OK', l2: 'OK', l3: `Host ${resolvedIp} tidak ditemukan` }
         };
       }
     }
 
-    // Verify full L1-L3 connectivity using real simulatePing (VLAN, Gateway, Routing, NAT, Power)
-    const pingRes = this.simulatePing(src.id, isDirectIp ? host : targetDev.id);
+    // Verify full L1-L3 connectivity using real simulatePing (Wiring, VLAN, Gateway, Routing, NAT, Power)
+    const pingRes = this.simulatePing(src.id, resolvedIp || targetDev.id);
     const hopNames = (pingRes.hops || []).map((id) => this.deviceManager?.getDeviceById?.(id)?.name || id);
 
     if (!pingRes.success) {
@@ -1561,7 +2606,7 @@ export class NetworkSimulator {
         title: 'Situs Tidak Dapat Dijangkau',
         host,
         url: fullUrl,
-        resolvedIp: pingRes.targetIp || targetDev.network?.ip || '-',
+        resolvedIp: pingRes.targetIp || resolvedIp || targetDev.network?.ip || '-',
         dnsServer: resolvedVia,
         targetDevice: { id: targetDev.id, name: targetDev.name, type: targetDev.type },
         hops: pingRes.hops || [],
@@ -1572,14 +2617,38 @@ export class NetworkSimulator {
       };
     }
 
+    // Layer 7 HTTP/Web Server Service Check
+    const explicitHttp = targetDev.network?.services?.http;
+    if (explicitHttp && explicitHttp.enabled === false) {
+      return {
+        success: false,
+        code: 'ERR_CONNECTION_REFUSED',
+        title: 'Layanan HTTP / Web Server Mati (Port 80)',
+        host,
+        url: fullUrl,
+        resolvedIp: pingRes.targetIp || resolvedIp || '-',
+        dnsServer: resolvedVia,
+        targetDevice: { id: targetDev.id, name: targetDev.name, type: targetDev.type },
+        hops: pingRes.hops || [],
+        hopNames,
+        reason: `Koneksi ditolak oleh "${targetDev.name}" (${pingRes.targetIp}): Layanan HTTP / Web Server sedang OFF. Aktifkan di tab Services -> HTTP.`,
+        osiLayers: { ...pingRes.osiLayers, l7: 'REFUSED — HTTP Daemon (Port 80/443) OFF' },
+        pingResult: pingRes
+      };
+    }
+
     const tType = String(targetDev.type || '').toLowerCase();
     let pageType = 'generic-host';
-    let pageTitle = targetDev.name || host;
+    let pageTitle = explicitHttp?.title || targetDev.name || host;
     let pageSubtitle = `Layanan web aktif di ${pingRes.targetIp}`;
+    let pageHtml = explicitHttp?.htmlContent || '';
 
-    if (tType === 'server' || /smkn1beringin|sekolah|lms|siakad/i.test(host)) {
+    if (explicitHttp?.htmlContent) {
+      pageType = 'custom-server-html';
+      pageSubtitle = `HTTP Server aktif (${targetDev.name} — ${pingRes.targetIp})`;
+    } else if (tType === 'server' || /smkn1beringin|sekolah|lms|siakad/i.test(host)) {
       pageType = 'school-portal';
-      pageTitle = 'Portal Digital SMKN 1 Beringin';
+      pageTitle = explicitHttp?.title || 'Portal Digital SMKN 1 Beringin';
       pageSubtitle = `Server Web & LMS Sekolah (${targetDev.name})`;
     } else if (isIspDevice(targetDev)) {
       pageType = 'internet-search';
@@ -1602,7 +2671,7 @@ export class NetworkSimulator {
       host,
       path: pathPart,
       url: fullUrl,
-      resolvedIp: pingRes.targetIp || targetDev.network?.ip || '-',
+      resolvedIp: pingRes.targetIp || resolvedIp || targetDev.network?.ip || '-',
       dnsServer: resolvedVia,
       latencyMs: pingRes.latencyMs,
       ttl: pingRes.ttl,
@@ -1619,6 +2688,7 @@ export class NetworkSimulator {
       pageType,
       pageTitle,
       pageSubtitle,
+      pageHtml,
       transportLabel,
       pingResult: pingRes
     };
@@ -1859,14 +2929,14 @@ export class NetworkSimulator {
       if (rosVlanAdd) {
         const vid = Number(rosVlanAdd[1]);
         const ifM = cmd.match(/interface=([^\s]+)/i);
+        const nameM = cmd.match(/name=([^\s]+)/i);
         const targetIf = this.resolveInterfaceName(dev, ifM ? ifM[1] : '');
-        const curIf = this.getEffectiveInterfaceConfig(dev, targetIf);
-        const allowed = [...new Set([...(curIf.allowedVlans || []), vid])];
-        this.setInterfaceConfig(dev.id, targetIf, { vlan: vid, allowedVlans: allowed });
+        const subName = nameM ? nameM[1].replace(/^["']|["']$/g, '') : `vlan${vid}`;
+        this.createSubInterface(dev.id, targetIf, vid, { name: subName, status: 'up' });
         return {
           updated: true,
           flavor: 'mikrotik',
-          output: `[admin@${hostLabel}] > VLAN ${vid} ditambahkan pada interface ${targetIf}.`
+          output: `[admin@${hostLabel}] > Sub-interface VLAN ${subName} (vlan-id=${vid}) ditambahkan pada interface ${targetIf}.`
         };
       }
 
@@ -1916,8 +2986,69 @@ export class NetworkSimulator {
       const resolved = this.resolveInterfaceName(dev, intMatch[1]);
       ctx.selectedInterface = resolved;
       ctx.configMode = true;
+      const subDot = resolved.match(/^(.+)\.(\d+)$/);
+      if (subDot) {
+        const existingMap = this.getDeviceInterfacesMap(dev);
+        if (!existingMap[resolved]) {
+          this.createSubInterface(dev.id, subDot[1], Number(subDot[2]), { name: resolved, status: 'up' });
+        }
+      }
       this.cliContextMap.set(dev.id, ctx);
-      return { updated: false, flavor: 'cisco', output: `${hostLabel}(config-if:${resolved})#` };
+      return { updated: Boolean(subDot), flavor: 'cisco', output: `${hostLabel}(config-${subDot ? 'subif' : 'if'}:${resolved})#` };
+    }
+
+    const encapMatch = cmd.match(/^encap(?:sulation)?\s+dot1q\s+(\d+)/i);
+    if (encapMatch) {
+      const vid = Number(encapMatch[1]);
+      if (vid < 1 || vid > 4094) return { output: '% VLAN ID harus 1 - 4094.', updated: false, flavor: 'cisco' };
+      const subDot = String(ctx.selectedInterface || '').match(/^(.+)\.(\d+)$/);
+      const parentPort = subDot ? subDot[1] : ctx.selectedInterface;
+      if (subDot) {
+        this.createSubInterface(dev.id, parentPort, vid, { name: ctx.selectedInterface, status: 'up' });
+      } else {
+        this.setInterfaceConfig(dev.id, ctx.selectedInterface, { encapsulation: 'dot1q', vlan: vid, allowedVlans: [vid] });
+      }
+      return {
+        updated: true,
+        flavor: 'cisco',
+        output: `${hostLabel}(config-subif:${ctx.selectedInterface})# Encapsulation 802.1Q VLAN ${vid} diaktifkan.`
+      };
+    }
+
+    const ciscoNatOverload = cmd.match(/^ip\s+nat\s+inside\s+source\s+.*interface\s+([^\s]+)(?:\s+overload)?/i);
+    if (ciscoNatOverload) {
+      const outIf = this.resolveInterfaceName(dev, ciscoNatOverload[1]);
+      this.setNatMasquerade(dev.id, outIf, true);
+      return {
+        updated: true,
+        flavor: 'cisco',
+        output: `${hostLabel}(config)# NAT Overload (Masquerade) aktif pada interface ${outIf}.`
+      };
+    }
+
+    if (/^ip\s+nat\s+(inside|outside)$/i.test(cmd)) {
+      const dir = cmd.toLowerCase().includes('outside') ? 'outside' : 'inside';
+      if (dir === 'outside') {
+        this.setNatMasquerade(dev.id, ctx.selectedInterface, true);
+      }
+      return {
+        updated: dir === 'outside',
+        flavor: 'cisco',
+        output: `${hostLabel}(config-if:${ctx.selectedInterface})# ip nat ${dir} diterapkan.`
+      };
+    }
+
+    const helperMatch = cmd.match(/^ip\s+helper-address\s+([0-9.]+)/i);
+    if (helperMatch) {
+      const parsedHelper = parseIpv4Cidr(helperMatch[1]);
+      if (!parsedHelper) return { output: '% Invalid helper-address IP.', updated: false, flavor: 'cisco' };
+      const prevDhcp = dev.network?.dhcp || { servers: {} };
+      this.deviceManager.updateDevice(dev.id, { network: { dhcp: { ...prevDhcp, relayTarget: parsedHelper.ip } } });
+      return {
+        updated: true,
+        flavor: 'cisco',
+        output: `${hostLabel}(config-if:${ctx.selectedInterface})# DHCP Relay helper-address diset ke ${parsedHelper.ip}.`
+      };
     }
 
     if (/^(no\s+)?shut(?:down)?$/i.test(cmd)) {
@@ -2003,10 +3134,13 @@ export class NetworkSimulator {
 
     if (/^show\s+ip\s+int(?:erface)?\s+brief/i.test(cmd)) {
       const ports = this.getDevicePortList(dev);
-      const rows = ports.slice(0, 12).map((p) => {
-        const cfg = this.getEffectiveInterfaceConfig(dev, p.name);
+      const explicitMap = this.getDeviceInterfacesMap(dev);
+      const extraIfs = Object.keys(explicitMap).filter((k) => !ports.some((p) => p.name === k));
+      const allNames = [...ports.slice(0, 12).map((p) => p.name), ...extraIfs];
+      const rows = allNames.map((name) => {
+        const cfg = this.getEffectiveInterfaceConfig(dev, name);
         const st = (dev.status === 'offline' || cfg.status === 'down') ? 'administratively down' : 'up';
-        return `${p.name.padEnd(20)} ${(cfg.ip || 'unassigned').padEnd(16)} YES manual ${st.padEnd(21)} ${st === 'up' ? 'up' : 'down'}`;
+        return `${name.padEnd(20)} ${(cfg.ip || 'unassigned').padEnd(16)} YES manual ${st.padEnd(21)} ${st === 'up' ? 'up' : 'down'}`;
       });
       return {
         updated: false,
@@ -2052,10 +3186,12 @@ export class NetworkSimulator {
       const ifLines = ifaces.length > 0
         ? ifaces.flatMap(([name, c]) => [
             `interface ${name}`,
+            c.isSubInterface || c.encapsulation === 'dot1q' ? ` encapsulation dot1Q ${c.vlan || 1}` : '',
             c.ip ? ` ip address ${c.ip} ${c.subnet}` : ` ! no ip address`,
             c.mode === 'trunk'
               ? ` switchport mode trunk\n switchport trunk allowed vlan ${(c.allowedVlans || [1]).join(',')}`
               : (c.mode === 'access' ? ` switchport mode access\n switchport access vlan ${c.vlan || 1}` : ''),
+            c.natMasquerade ? ' ip nat outside' : '',
             c.status === 'down' ? ' shutdown' : ' no shutdown'
           ].filter(Boolean))
         : [

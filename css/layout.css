@@ -320,34 +320,50 @@ body.hide-map-info-hud .map-info-hud {
   transform: translateY(-1px);
 }
 
-body.workspace-fullscreen #app-toolbar,
+body.workspace-fullscreen:not(.is-mobile-touch) #app-toolbar,
 body.workspace-fullscreen .sidebar-left,
 body.workspace-fullscreen .sidebar-right,
 body.workspace-fullscreen #app-status-bar {
   display: none !important;
 }
 
-body.workspace-fullscreen #workspace {
+body.workspace-fullscreen:not(.is-mobile-touch) #workspace {
   height: 100vh !important;
   height: 100dvh !important;
 }
 
-body.workspace-fullscreen #map-viewport {
+body.workspace-fullscreen:not(.is-mobile-touch) #map-viewport {
   width: 100vw !important;
   height: 100vh !important;
   height: 100dvh !important;
+}
+
+/* Mobile Fullscreen: keep the exact same #app-toolbar navbar as normal mode */
+body.workspace-fullscreen.is-mobile-touch #app-toolbar {
+  display: flex !important;
+}
+
+body.workspace-fullscreen.is-mobile-touch #workspace {
+  flex: 1 1 auto !important;
+  height: auto !important;
+  min-height: 0 !important;
+}
+
+body.workspace-fullscreen.is-mobile-touch #map-viewport {
+  width: 100% !important;
+  height: 100% !important;
 }
 
 body.workspace-fullscreen.is-mobile-touch .workspace-exit-fs-btn {
   display: none !important;
 }
 
-/* On mobile touch fullscreen, sidebars still slide open cleanly as drawers above the map */
+/* On mobile touch fullscreen, sidebars slide open cleanly below #app-toolbar */
 body.workspace-fullscreen.is-mobile-touch .sidebar-left:not(.collapsed),
 body.workspace-fullscreen.is-mobile-touch .sidebar-right:not(.collapsed) {
   display: flex !important;
-  position: fixed !important;
-  top: 44px;
+  position: absolute !important;
+  top: 0;
   bottom: 0;
   width: min(320px, 84vw) !important;
   min-width: min(260px, 78vw) !important;
@@ -1923,7 +1939,7 @@ body.is-mobile-touch.workspace-fullscreen #hud-3d-controls {
 
 body.is-mobile-touch.workspace-fullscreen #hud-3d-controls,
 body.is-mobile-touch.workspace-fullscreen #hud-3d-controls.is-minimized {
-  top: 48px !important;
+  top: 6px !important;
 }
 
 body.is-mobile-touch #hud-3d-controls::-webkit-scrollbar,
@@ -1943,8 +1959,7 @@ body.is-mobile-touch .hud-3d-exit-fs-btn {
   display: none !important;
 }
 
-body.is-mobile-touch.mobile-dock-minimized #mobile-fs-dock,
-body.is-mobile-touch.mobile-dock-minimized #hud-3d-controls {
+body.is-mobile-touch #mobile-fs-dock {
   display: none !important;
 }
 

@@ -163,8 +163,10 @@ export class ConnectionPanel {
             <div style="grid-column: span 2; display: flex; flex-direction: column; gap: 4px;">
               <label style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Kategori / Tipe Media</label>
               <select id="prop-cable-category" style="background: var(--bg-tertiary); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 4px; font-size: 12px; padding: 6px 8px; font-weight: 500;">
-                <option value="cat5e" ${cable.cableCategory === 'cat5e' ? 'selected' : ''}>UTP Cat5e (Biru - 1 Gbps)</option>
-                <option value="cat6" ${cable.cableCategory === 'cat6' ? 'selected' : ''}>UTP Cat6 (Biru Tua - 10 Gbps)</option>
+                <option value="utp-straight" ${cable.cableCategory === 'utp-straight' ? 'selected' : ''}>UTP Straight-Through (T568B)</option>
+                <option value="utp-cross" ${cable.cableCategory === 'utp-cross' ? 'selected' : ''}>UTP Crossover (T568A-T568B)</option>
+                <option value="cat5e" ${cable.cableCategory === 'cat5e' ? 'selected' : ''}>UTP Cat5e (Biru - 1 Gbps / Auto)</option>
+                <option value="cat6" ${cable.cableCategory === 'cat6' ? 'selected' : ''}>UTP Cat6 (Biru Tua - 10 Gbps / Auto)</option>
                 <option value="cat6a" ${cable.cableCategory === 'cat6a' ? 'selected' : ''}>UTP Cat6A Shielded (Ungu - 10 Gbps)</option>
                 <option value="fiber-sm" ${cable.cableCategory === 'fiber-sm' ? 'selected' : ''}>Fiber Optic Single Mode (Kuning OS2)</option>
                 <option value="fiber-mm" ${cable.cableCategory === 'fiber-mm' ? 'selected' : ''}>Fiber Optic Multi Mode (Oranye OM3)</option>

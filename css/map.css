@@ -1125,8 +1125,9 @@
   display: none;
 }
 
+/* Mobile Fullscreen uses the unified #app-toolbar instead of a separate floating dock */
 body.is-mobile-touch.workspace-fullscreen .mobile-fs-dock {
-  display: flex;
+  display: none !important;
 }
 
 .mob-dock-btn {
@@ -1791,7 +1792,7 @@ body.is-mobile-touch .hud-3d-avatar-bar .avatar-bar-nearest {
 }
 
 body.is-mobile-touch.mobile-dock-minimized #btn-mob-show-dock:not(.hidden) {
-  display: inline-flex !important;
+  display: none !important;
 }
 
 .avatar-compact-nearest {
@@ -2081,7 +2082,7 @@ body.is-mobile-touch.is-mobile-portrait .map-info-hud {
 }
 
 body.is-mobile-touch.is-mobile-portrait .map-compass-hud {
-  top: 82px;
+  top: 52px;
   right: 8px;
 }
 
@@ -3514,4 +3515,338 @@ body[data-workspace="build"] #avatar-sim-device-deck {
   padding: 5px 8px;
   font-size: 11.5px;
   color: var(--text-primary);
+}
+
+/* ============================================================================
+   5-Level Basic Networking Syllabus Roadmap (Compact Scannable Layout)
+   ============================================================================ */
+.bs-roadmap-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bs-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+}
+
+.bs-progress-inline {
+  flex: 1 1 220px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.bs-progress-track {
+  flex: 1;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--bg-tertiary);
+  overflow: hidden;
+}
+
+.bs-progress-fill {
+  height: 100%;
+  background: var(--accent-blue);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.bs-progress-text {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.bs-freemode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bs-freemode-toggle input {
+  accent-color: var(--accent-blue);
+}
+
+.bs-levels-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bs-level-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+
+.bs-level-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bs-level-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.bs-level-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.bs-level-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.bs-level-badge.is-done {
+  background: rgba(22, 163, 74, 0.16);
+  border-color: rgba(22, 163, 74, 0.4);
+  color: var(--status-online);
+}
+
+.bs-labs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 8px;
+}
+
+.bs-lab-card.is-locked {
+  opacity: 0.65;
+}
+
+.bs-status-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.bs-status-pill.is-passed {
+  background: rgba(22, 163, 74, 0.16);
+  color: var(--status-online);
+}
+
+.bs-status-pill.is-ready {
+  background: rgba(var(--theme-accent-rgb), 0.14);
+  color: var(--accent-blue);
+}
+
+.bs-status-pill.is-locked {
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+}
+
+/* ============================================================================
+   Interactive Spotlight Feature Tour (New Logged-In Users Only)
+   ============================================================================ */
+.ft-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  pointer-events: auto;
+}
+
+.ft-overlay.hidden {
+  display: none !important;
+}
+
+.ft-backdrop-full {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(2px);
+}
+
+.ft-spotlight-ring {
+  position: fixed;
+  border-radius: 14px;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 9999px rgba(15, 23, 42, 0.56),
+    0 0 0 3px var(--bg-elevated, #ffffff),
+    0 0 0 6px var(--accent-blue, #2563eb);
+  transition: top 0.24s cubic-bezier(0.22, 1, 0.36, 1), left 0.24s cubic-bezier(0.22, 1, 0.36, 1), width 0.24s ease, height 0.24s ease;
+  z-index: 12001;
+}
+
+.ft-spotlight-ring.hidden {
+  display: none !important;
+}
+
+.ft-card {
+  position: fixed;
+  width: min(390px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  padding: 20px 22px;
+  border-radius: 20px;
+  background: var(--bg-elevated, #ffffff);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.34);
+  z-index: 12002;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: top 0.22s ease, left 0.22s ease;
+}
+
+[data-theme="dark"] .ft-card {
+  background: var(--bg-secondary);
+}
+
+.ft-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ft-kicker-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ft-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-blue, #2563eb);
+}
+
+.ft-counter {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.ft-close-btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 20px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ft-close-btn:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.ft-card-title {
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--text-primary);
+}
+
+.ft-card-desc {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.ft-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.ft-skip-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 6px 4px;
+  cursor: pointer;
+}
+
+.ft-skip-btn:hover {
+  color: var(--text-primary);
+}
+
+.ft-nav-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ft-back-btn {
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ft-back-btn:hover {
+  background: var(--bg-tertiary);
+}
+
+.ft-next-btn {
+  height: 38px;
+  padding: 0 20px;
+  border-radius: 10px;
+  border: none;
+  background: var(--accent-blue, #2563eb);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ft-next-btn:hover {
+  filter: brightness(1.06);
 }

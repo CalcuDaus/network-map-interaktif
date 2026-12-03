@@ -31,7 +31,7 @@ export class JobsheetPanel {
     this.modalEl = null;
     this.trackerEl = null;
     this.forkModalEl = null;
-    this.activeTab = 'catalog'; // 'catalog' | 'author' | 'submit'
+    this.activeTab = 'basic'; // 'basic' | 'catalog' | 'author' | 'submit'
     this.isTrackerMinimized = false;
     this.expandedHintIds = new Set();
 
@@ -51,12 +51,12 @@ export class JobsheetPanel {
     this.modalEl.innerHTML = `
       <div class="modal-card js-modal-card">
         <div class="modal-header js-modal-header">
-          <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-            ${uiIcon('clipboard-list', 18)}
-            <div style="min-width:0;">
-              <div class="js-modal-title">Jobsheet Praktikum Jaringan SMK</div>
-              <div class="js-modal-subtitle">Latihan terpandu auto-graded berbasis gedung nyata SMKN 1 Beringin (Mode Sandbox Aman)</div>
-            </div>
+          <div class="js-modal-head-left">
+            ${uiIcon('clipboard-list', 17)}
+            <span class="js-modal-title">Praktikum Jaringan</span>
+            <button type="button" id="btn-js-modal-info" class="js-info-icon-btn" title="Tentang Praktikum Jaringan" aria-label="Info Praktikum Jaringan">
+              ${uiIcon('info', 14)}
+            </button>
           </div>
           <button type="button" id="btn-js-modal-close" class="btn btn-icon btn-sm" title="Tutup">
             ${uiIcon('x', 16)}
@@ -64,18 +64,22 @@ export class JobsheetPanel {
         </div>
 
         <div class="js-tab-bar" role="tablist">
-          <button type="button" class="js-tab-btn active" data-js-tab="catalog">
-            ${uiIcon('book-open', 13)} <span>Katalog Jobsheet</span>
+          <button type="button" class="js-tab-btn active" role="tab" aria-selected="true" data-js-tab="basic">
+            ${uiIcon('graduation-cap', 13)} <span>Praktik Dasar</span>
           </button>
-          <button type="button" class="js-tab-btn" data-js-tab="author">
-            ${uiIcon('upload', 13)} <span>Impor / Buat Tugas Guru</span>
+          <button type="button" class="js-tab-btn" role="tab" aria-selected="false" data-js-tab="catalog">
+            ${uiIcon('book-open', 13)} <span>Jobsheet 3D</span>
           </button>
-          <button type="button" class="js-tab-btn" data-js-tab="submit">
-            ${uiIcon('award', 13)} <span>Kumpulkan &amp; Cetak Nilai</span>
+          <button type="button" class="js-tab-btn" role="tab" aria-selected="false" data-js-tab="author">
+            ${uiIcon('upload', 13)} <span>Tugas Guru</span>
+          </button>
+          <button type="button" class="js-tab-btn" role="tab" aria-selected="false" data-js-tab="submit">
+            ${uiIcon('award', 13)} <span>Nilai &amp; PDF</span>
           </button>
         </div>
 
         <div id="js-tab-body" class="js-tab-body"></div>
+        <div id="js-detail-sheet" class="js-detail-sheet" style="display:none;" role="dialog" aria-modal="true"></div>
       </div>
     `;
     document.body.appendChild(this.modalEl);
@@ -132,12 +136,22 @@ export class JobsheetPanel {
 
   _bindEvents() {
     this.modalEl?.querySelector('#btn-js-modal-close')?.addEventListener('click', () => this.hide());
+    this.modalEl?.querySelector('#btn-js-modal-info')?.addEventListener('click', () => {
+      this._showDetailSheet({
+        title: 'Praktikum Jaringan',
+        description: 'Latihan praktik jaringan dengan penilaian otomatis (auto-graded) di Mode Sandbox aman tanpa mengubah data proyek utama.'
+      });
+    });
     this.modalEl?.addEventListener('click', (e) => {
       if (e.target === this.modalEl) this.hide();
     });
+    this.modalEl?.querySelector('#js-detail-sheet')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) this._hideDetailSheet();
+    });
     this.modalEl?.querySelectorAll('[data-js-tab]')?.forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.activeTab = btn.getAttribute('data-js-tab') || 'catalog';
+        this._hideDetailSheet();
+        this.activeTab = btn.getAttribute('data-js-tab') || 'basic';
         this._syncTabUI();
         this._renderModalBody();
       });
@@ -194,21 +208,90 @@ export class JobsheetPanel {
 
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        const sheet = this.modalEl?.querySelector('#js-detail-sheet');
+        if (sheet && sheet.style.display === 'flex') {
+          this._hideDetailSheet();
+          return;
+        }
         if (this.modalEl?.style?.display === 'flex') this.hide();
         if (this.forkModalEl?.style?.display === 'flex') this.hideSandboxForkDialog();
       }
     });
   }
 
-  show(tab = 'catalog') {
-    this.activeTab = tab || 'catalog';
+  show(tab = 'basic') {
+    this._hideDetailSheet();
+    this.activeTab = tab || 'basic';
     this._syncTabUI();
     this._renderModalBody();
     if (this.modalEl) this.modalEl.style.display = 'flex';
   }
 
   hide() {
+    this._hideDetailSheet();
     if (this.modalEl) this.modalEl.style.display = 'none';
+  }
+
+  _showDetailSheet({ code = '', badge = '', title = '', description = '', warning = '', tasks = [], actionLabel = '', onAction = null } = {}) {
+    const sheet = this.modalEl?.querySelector('#js-detail-sheet');
+    if (!sheet) return;
+
+    sheet.innerHTML = `
+      <div class="js-detail-card">
+        <div class="js-detail-head">
+          <div class="js-detail-head-meta">
+            ${code ? `<span class="js-code-pill">${escapeHtml(code)}</span>` : ''}
+            ${badge ? `<span class="js-level-pill">${escapeHtml(badge)}</span>` : ''}
+            <span class="js-detail-title">${escapeHtml(title)}</span>
+          </div>
+          <button type="button" class="btn btn-icon btn-sm js-detail-close" title="Tutup">
+            ${uiIcon('x', 15)}
+          </button>
+        </div>
+        <div class="js-detail-body">
+          ${description ? `<p class="js-detail-desc">${escapeHtml(description)}</p>` : ''}
+          ${warning ? `
+            <div class="js-detail-warning">
+              ${uiIcon('alert', 14)}
+              <span><strong>Waspada:</strong> ${escapeHtml(warning)}</span>
+            </div>
+          ` : ''}
+          ${Array.isArray(tasks) && tasks.length > 0 ? `
+            <div class="js-detail-tasks">
+              <div class="js-detail-tasks-label">Target Penilaian (${tasks.length})</div>
+              <ul>
+                ${tasks.map((t) => `<li>${uiIcon('check-circle', 12)} <span>${escapeHtml(t.label || '')}</span></li>`).join('')}
+              </ul>
+            </div>
+          ` : ''}
+        </div>
+        <div class="js-detail-foot">
+          <button type="button" class="btn btn-secondary btn-sm js-detail-close">Tutup</button>
+          ${actionLabel && typeof onAction === 'function' ? `
+            <button type="button" class="btn btn-primary btn-sm js-detail-action">
+              ${uiIcon('play', 12)} <span>${escapeHtml(actionLabel)}</span>
+            </button>
+          ` : ''}
+        </div>
+      </div>
+    `;
+
+    sheet.style.display = 'flex';
+    sheet.querySelectorAll('.js-detail-close').forEach((b) => {
+      b.addEventListener('click', () => this._hideDetailSheet());
+    });
+    sheet.querySelector('.js-detail-action')?.addEventListener('click', () => {
+      this._hideDetailSheet();
+      onAction?.();
+    });
+  }
+
+  _hideDetailSheet() {
+    const sheet = this.modalEl?.querySelector('#js-detail-sheet');
+    if (sheet) {
+      sheet.style.display = 'none';
+      sheet.innerHTML = '';
+    }
   }
 
   openSandboxForkDialog() {
@@ -221,7 +304,9 @@ export class JobsheetPanel {
 
   _syncTabUI() {
     this.modalEl?.querySelectorAll('[data-js-tab]')?.forEach((btn) => {
-      btn.classList.toggle('active', btn.getAttribute('data-js-tab') === this.activeTab);
+      const isActive = btn.getAttribute('data-js-tab') === this.activeTab;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
     });
   }
 
@@ -229,7 +314,9 @@ export class JobsheetPanel {
     const body = this.modalEl?.querySelector('#js-tab-body');
     if (!body) return;
 
-    if (this.activeTab === 'catalog') {
+    if (this.activeTab === 'basic') {
+      this._renderBasicSyllabusTab(body);
+    } else if (this.activeTab === 'catalog') {
       this._renderCatalogTab(body);
     } else if (this.activeTab === 'author') {
       this._renderAuthorTab(body);
@@ -238,8 +325,167 @@ export class JobsheetPanel {
     }
   }
 
+  _startBasicLab(id) {
+    if (!id) return;
+    this.getWorkspaceController?.()?.switchWorkspace?.('network', { open3D: false, silent: true });
+    if (stateManager.getViewMode() !== 'topology') {
+      stateManager.setViewMode('topology');
+    }
+    this.jobsheetEngine?.startJobsheet?.(id);
+    this.hide();
+  }
+
+  _startCatalogJobsheet(id) {
+    if (!id) return;
+    this.getWorkspaceController?.()?.switchWorkspace?.('network', { open3D: true, silent: true });
+    if (stateManager.getViewMode() !== '3d') {
+      stateManager.setViewMode('3d');
+    }
+    const started = this.jobsheetEngine?.startJobsheet?.(id);
+    this.hide();
+    if (started?.targetRoom?.id) {
+      setTimeout(() => {
+        this.getMap3DEngine?.()?.focusOnRoom3d?.(started.targetRoom.id);
+      }, 100);
+    }
+  }
+
+  _renderBasicSyllabusTab(body) {
+    const levels = this.jobsheetEngine?.getBasicSyllabusLevels?.() || [];
+    const labs = this.jobsheetEngine?.getBasicSyllabusLabs?.() || [];
+    const progress = this.jobsheetEngine?.getBasicSyllabusProgress?.() || {};
+    const activeId = this.jobsheetEngine?.activeJobsheet?.id || null;
+    const freeMode = Boolean(this.jobsheetEngine?.basicFreeMode);
+    const passedTotal = labs.filter((l) => Boolean(progress[l.id]?.passed)).length;
+    const pct = labs.length > 0 ? Math.round((passedTotal / labs.length) * 100) : 0;
+
+    body.innerHTML = `
+      <div class="bs-roadmap-wrap">
+        <div class="bs-summary-bar">
+          <div class="bs-progress-inline">
+            <span class="bs-progress-text">${passedTotal}/${labs.length} Lulus</span>
+            <div class="bs-progress-track"><div class="bs-progress-fill" style="width:${pct}%;"></div></div>
+            <button type="button" id="btn-bs-syllabus-info" class="js-info-icon-btn" title="Info silabus" aria-label="Info silabus">
+              ${uiIcon('info', 14)}
+            </button>
+          </div>
+          <label class="bs-freemode-toggle" title="Buka semua level tanpa urutan">
+            <input type="checkbox" id="bs-toggle-freemode" ${freeMode ? 'checked' : ''}>
+            <span>Mode Bebas</span>
+          </label>
+        </div>
+
+        <div class="bs-levels-list">
+          ${levels.map((lvl) => {
+            const levelLabs = labs.filter((l) => l.levelNumber === lvl.levelNumber);
+            const lvlPassed = levelLabs.filter((l) => Boolean(progress[l.id]?.passed)).length;
+            return `
+              <section class="bs-level-group">
+                <div class="bs-level-head">
+                  <div class="bs-level-title-wrap">
+                    <span class="bs-level-title">${escapeHtml(lvl.title)}</span>
+                    ${lvl.subtitle ? `
+                      <button type="button" class="js-info-icon-btn" data-info-level="${Number(lvl.levelNumber)}" title="Detail level" aria-label="Detail ${escapeHtml(lvl.title)}">
+                        ${uiIcon('info', 13)}
+                      </button>
+                    ` : ''}
+                  </div>
+                  <span class="bs-level-badge ${lvlPassed === levelLabs.length && levelLabs.length > 0 ? 'is-done' : ''}">${lvlPassed}/${levelLabs.length}</span>
+                </div>
+                <div class="bs-labs-grid">
+                  ${levelLabs.map((lab) => {
+                    const p = progress[lab.id] || { bestScore: 0, passed: false };
+                    const unlocked = this.jobsheetEngine?.isBasicLabUnlocked?.(lab.id);
+                    const isActive = lab.id === activeId;
+                    const statusLabel = p.passed
+                      ? `Lulus ${p.bestScore}%`
+                      : (unlocked ? (isActive ? 'Aktif' : 'Siap') : 'Terkunci');
+                    const statusCls = p.passed ? 'is-passed' : (unlocked ? 'is-ready' : 'is-locked');
+                    const shortTitle = String(lab.title || '').replace(/^Lab\s+\d+\.\d+\s*:\s*/i, '').trim() || lab.title;
+                    return `
+                      <div class="js-card bs-lab-card ${isActive ? 'is-active' : ''} ${!unlocked ? 'is-locked' : ''}">
+                        <div class="js-card-top">
+                          <span class="js-code-pill">${escapeHtml(lab.code)}</span>
+                          <span class="bs-status-pill ${statusCls}">${escapeHtml(statusLabel)}</span>
+                          <button type="button" class="js-info-icon-btn js-card-info-btn" data-info-lab="${escapeHtml(lab.id)}" title="Detail &amp; tips lab" aria-label="Detail ${escapeHtml(shortTitle)}">
+                            ${uiIcon('info', 14)}
+                          </button>
+                        </div>
+                        <div class="js-card-title">${escapeHtml(shortTitle)}</div>
+                        <div class="js-card-footer">
+                          <span class="js-task-meta">
+                            <span>${uiIcon('clock', 11)} ${Number(lab.estimatedMinutes || 12)}m</span>
+                            <span>&middot;</span>
+                            <span>${uiIcon('check-circle', 11)} ${lab.tasks.length} cek</span>
+                          </span>
+                          <button type="button" class="btn ${p.passed || isActive ? 'btn-secondary' : 'btn-primary'} btn-sm btn-bs-start"
+                            data-start-bs="${escapeHtml(lab.id)}" ${!unlocked ? 'disabled' : ''}>
+                            ${uiIcon(unlocked ? 'play' : 'lock', 12)}
+                            <span>${!unlocked ? 'Terkunci' : (isActive ? 'Ulangi' : (p.passed ? 'Latih' : 'Mulai'))}</span>
+                          </button>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </section>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+
+    body.querySelector('#bs-toggle-freemode')?.addEventListener('change', (ev) => {
+      this.jobsheetEngine?.setBasicFreeMode?.(Boolean(ev.target.checked));
+    });
+
+    body.querySelector('#btn-bs-syllabus-info')?.addEventListener('click', () => {
+      this._showDetailSheet({
+        title: 'Silabus Praktik Dasar (5 Level)',
+        description: '5 Level berurutan (10 Lab) dari kabel Straight/Cross, VLAN, Routing, DHCP/DNS hingga Mini Internet NAT & Wi-Fi. Skor minimal 75% membuka lab berikutnya, atau aktifkan Mode Bebas.'
+      });
+    });
+
+    body.querySelectorAll('[data-info-level]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const num = Number(btn.getAttribute('data-info-level'));
+        const lvl = levels.find((item) => Number(item.levelNumber) === num);
+        if (!lvl) return;
+        this._showDetailSheet({
+          title: lvl.title,
+          description: lvl.subtitle
+        });
+      });
+    });
+
+    body.querySelectorAll('[data-info-lab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-info-lab');
+        const lab = labs.find((item) => item.id === id);
+        if (!lab) return;
+        const unlocked = this.jobsheetEngine?.isBasicLabUnlocked?.(lab.id);
+        this._showDetailSheet({
+          code: lab.code,
+          badge: `${Number(lab.estimatedMinutes || 12)} mnt`,
+          title: String(lab.title || '').replace(/^Lab\s+\d+\.\d+\s*:\s*/i, '').trim() || lab.title,
+          description: lab.description,
+          warning: lab.commonMistakes || '',
+          tasks: lab.tasks || [],
+          actionLabel: unlocked ? 'Mulai Praktik' : '',
+          onAction: unlocked ? () => this._startBasicLab(lab.id) : null
+        });
+      });
+    });
+
+    body.querySelectorAll('.btn-bs-start')?.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this._startBasicLab(btn.getAttribute('data-start-bs'));
+      });
+    });
+  }
+
   _renderCatalogTab(body) {
-    const list = this.jobsheetEngine?.getAllJobsheets?.() || [];
+    const list = this.jobsheetEngine?.getSmkJobsheets?.() || this.jobsheetEngine?.getAllJobsheets?.() || [];
     const activeId = this.jobsheetEngine?.activeJobsheet?.id || null;
 
     body.innerHTML = `
@@ -251,16 +497,23 @@ export class JobsheetPanel {
               <div class="js-card-top">
                 <span class="js-code-pill">${escapeHtml(js.code || 'LAB')}</span>
                 <span class="js-level-pill">${escapeHtml(js.level || 'SMK TJKT')}</span>
-                <span class="js-time-pill">${Number(js.estimatedMinutes || 20)} mnt</span>
-                ${js.isCustom ? `<button type="button" class="js-del-custom-btn" data-del-js="${escapeHtml(js.id)}" title="Hapus jobsheet kustom">${uiIcon('trash-2', 12)}</button>` : ''}
+                <div class="js-card-top-actions">
+                  ${js.isCustom ? `<button type="button" class="js-del-custom-btn" data-del-js="${escapeHtml(js.id)}" title="Hapus jobsheet kustom">${uiIcon('trash-2', 13)}</button>` : ''}
+                  <button type="button" class="js-info-icon-btn" data-info-js="${escapeHtml(js.id)}" title="Detail jobsheet" aria-label="Detail ${escapeHtml(js.title)}">
+                    ${uiIcon('info', 14)}
+                  </button>
+                </div>
               </div>
               <div class="js-card-title">${escapeHtml(js.title)}</div>
-              <div class="js-card-desc">${escapeHtml(js.description)}</div>
               <div class="js-card-footer">
-                <span class="js-task-count">${uiIcon('check-circle', 12)} ${js.tasks.length} Target Penilaian</span>
+                <span class="js-task-meta">
+                  <span>${uiIcon('clock', 11)} ${Number(js.estimatedMinutes || 20)}m</span>
+                  <span>&middot;</span>
+                  <span>${uiIcon('check-circle', 11)} ${js.tasks.length} cek</span>
+                </span>
                 <button type="button" class="btn ${isActive ? 'btn-secondary' : 'btn-primary'} btn-sm btn-js-start" data-start-js="${escapeHtml(js.id)}">
                   ${uiIcon('play', 12)}
-                  <span>${isActive ? 'Ulangi Praktikum' : 'Mulai Praktikum'}</span>
+                  <span>${isActive ? 'Ulangi' : 'Mulai'}</span>
                 </button>
               </div>
             </div>
@@ -269,21 +522,26 @@ export class JobsheetPanel {
       </div>
     `;
 
+    body.querySelectorAll('[data-info-js]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-info-js');
+        const js = list.find((item) => item.id === id);
+        if (!js) return;
+        this._showDetailSheet({
+          code: js.code || 'LAB',
+          badge: `${js.level || 'SMK TJKT'} · ${Number(js.estimatedMinutes || 20)} mnt`,
+          title: js.title,
+          description: js.description,
+          tasks: js.tasks || [],
+          actionLabel: 'Mulai Praktikum',
+          onAction: () => this._startCatalogJobsheet(js.id)
+        });
+      });
+    });
+
     body.querySelectorAll('.btn-js-start').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-start-js');
-        if (!id) return;
-        this.getWorkspaceController?.()?.switchWorkspace?.('network', { open3D: true, silent: true });
-        if (stateManager.getViewMode() !== '3d') {
-          stateManager.setViewMode('3d');
-        }
-        const started = this.jobsheetEngine?.startJobsheet?.(id);
-        this.hide();
-        if (started?.targetRoom?.id) {
-          setTimeout(() => {
-            this.getMap3DEngine?.()?.focusOnRoom3d?.(started.targetRoom.id);
-          }, 100);
-        }
+        this._startCatalogJobsheet(btn.getAttribute('data-start-js'));
       });
     });
 
@@ -304,33 +562,36 @@ export class JobsheetPanel {
 
     body.innerHTML = `
       <div class="js-author-layout">
-        <!-- Import Section -->
-        <div class="js-box">
-          <div class="js-box-title">${uiIcon('upload', 14)} Impor Tugas Jobsheet dari Guru (.json)</div>
-          <div class="js-box-desc">Punya file tugas <code>.json</code> dari grup kelas? Unggah di sini untuk langsung mempraktikkannya di Sandbox!</div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <div class="js-box js-import-bar">
+          <div class="js-box-title">
+            ${uiIcon('upload', 14)}
+            <span>Impor Tugas (.json)</span>
+            <button type="button" id="btn-js-import-info" class="js-info-icon-btn" title="Info impor file" aria-label="Info impor file">
+              ${uiIcon('info', 13)}
+            </button>
+          </div>
+          <div class="js-import-actions">
+            <span id="js-import-feedback" style="font-size:11.5px;color:var(--text-muted);"></span>
             <label class="btn btn-primary btn-sm" style="cursor:pointer;margin:0;">
-              ${uiIcon('upload', 13)} <span>Pilih File Jobsheet (.json)</span>
+              ${uiIcon('upload', 13)} <span>Pilih File</span>
               <input type="file" id="input-import-jobsheet-json" accept=".json" style="display:none;">
             </label>
-            <span id="js-import-feedback" style="font-size:11.5px;color:var(--text-muted);"></span>
           </div>
         </div>
 
-        <!-- Authoring Lite Form -->
         <div class="js-box">
-          <div class="js-box-title">${uiIcon('pencil', 14)} Buat Lembar Jobsheet Guru (Authoring Lite)</div>
+          <div class="js-box-title">${uiIcon('pencil', 14)} <span>Buat Jobsheet Guru</span></div>
           <div class="js-form-grid">
             <label class="js-field">
-              <span>Judul Jobsheet</span>
-              <input type="text" id="js-auth-title" placeholder="Contoh: Praktik VLAN & Hotspot Lab PPLG">
+              <span>Judul</span>
+              <input type="text" id="js-auth-title" placeholder="Contoh: Praktik VLAN Lab PPLG">
             </label>
             <label class="js-field">
-              <span>Kode &amp; Kelas</span>
-              <input type="text" id="js-auth-level" placeholder="Contoh: Kelas XI TJKT 1" value="Kelas XI TJKT">
+              <span>Kelas</span>
+              <input type="text" id="js-auth-level" placeholder="Contoh: XI TJKT 1" value="Kelas XI TJKT">
             </label>
             <label class="js-field">
-              <span>Gedung Target SMKN 1 Beringin</span>
+              <span>Gedung Target</span>
               <select id="js-auth-room">
                 <option value="pplg">Lab PPLG (Default)</option>
                 <option value="lab_kc">Lab KC</option>
@@ -340,16 +601,16 @@ export class JobsheetPanel {
               </select>
             </label>
             <label class="js-field">
-              <span>Mode Awal Sandbox</span>
+              <span>Mode Awal</span>
               <select id="js-auth-setup">
-                <option value="clear-target-room">Kosongkan Perangkat di Gedung Target</option>
-                <option value="keep-current">Pertahankan Topologi Sekolah Saat Ini</option>
+                <option value="clear-target-room">Kosongkan Gedung Target</option>
+                <option value="keep-current">Pertahankan Topologi</option>
               </select>
             </label>
           </div>
 
-          <div class="js-field" style="margin-top:6px;">
-            <span>Pilih Syarat Penilaian Otomatis (Auto-Grader Checklist)</span>
+          <div class="js-field" style="margin-top:4px;">
+            <span>Syarat Penilaian Otomatis</span>
             <div class="js-eval-checklist">
               ${EVALUATOR_TEMPLATES.map((tpl, idx) => `
                 <label class="js-eval-check-row">
@@ -360,15 +621,22 @@ export class JobsheetPanel {
             </div>
           </div>
 
-          <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
+          <div style="display:flex;gap:8px;margin-top:6px;align-items:center;flex-wrap:wrap;">
             <button type="button" id="btn-js-author-save" class="btn btn-primary btn-sm">
-              ${uiIcon('download', 13)} <span>Simpan ke Katalog &amp; Unduh File (.json)</span>
+              ${uiIcon('download', 13)} <span>Simpan &amp; Unduh (.json)</span>
             </button>
             <span id="js-author-feedback" style="font-size:11.5px;color:var(--accent-green);"></span>
           </div>
         </div>
       </div>
     `;
+
+    body.querySelector('#btn-js-import-info')?.addEventListener('click', () => {
+      this._showDetailSheet({
+        title: 'Impor File Jobsheet (.json)',
+        description: 'Unggah file tugas .json dari guru untuk menambahkannya ke tab Jobsheet 3D dan langsung mempraktikkannya di Mode Sandbox.'
+      });
+    });
 
     // Handle Import JSON
     const fileInp = body.querySelector('#input-import-jobsheet-json');
@@ -382,7 +650,7 @@ export class JobsheetPanel {
         if (res?.valid && res.jobsheet) {
           if (impFb) {
             impFb.style.color = '#16a34a';
-            impFb.textContent = `Berhasil mengimpor "${res.jobsheet.title}"! Cek tab Katalog.`;
+            impFb.textContent = `Berhasil mengimpor "${res.jobsheet.title}".`;
           }
         } else if (impFb) {
           impFb.style.color = '#dc2626';
@@ -400,7 +668,7 @@ export class JobsheetPanel {
       if (!title) {
         if (fb) {
           fb.style.color = '#dc2626';
-          fb.textContent = 'Isi Judul Jobsheet terlebih dahulu.';
+          fb.textContent = 'Isi judul terlebih dahulu.';
         }
         return;
       }
@@ -411,7 +679,7 @@ export class JobsheetPanel {
       if (checkedTypes.length === 0) {
         if (fb) {
           fb.style.color = '#dc2626';
-          fb.textContent = 'Pilih minimal 1 syarat penilaian checklist.';
+          fb.textContent = 'Pilih minimal 1 syarat penilaian.';
         }
         return;
       }
@@ -448,7 +716,7 @@ export class JobsheetPanel {
         this._downloadJson(res.jobsheet, `${res.jobsheet.id}.jobsheet.json`);
         if (fb) {
           fb.style.color = '#16a34a';
-          fb.textContent = `Jobsheet "${res.jobsheet.title}" tersimpan & terunduh!`;
+          fb.textContent = `"${res.jobsheet.title}" tersimpan & terunduh.`;
         }
       }
     });
@@ -460,15 +728,15 @@ export class JobsheetPanel {
       body.innerHTML = `
         <div class="js-empty-submit">
           ${uiIcon('clipboard-list', 28)}
-          <div style="font-weight:700;font-size:13px;color:var(--text-primary);">Belum Ada Jobsheet Aktif</div>
-          <div style="font-size:12px;color:var(--text-muted);max-width:360px;">
-            Pilih salah satu praktikum di tab <strong>Katalog Jobsheet</strong> terlebih dahulu untuk mulai dinilai secara otomatis dan mencetak Bukti Praktikum PDF.
+          <div style="font-weight:700;font-size:13px;color:var(--text-primary);">Belum Ada Praktikum Aktif</div>
+          <div style="font-size:12px;color:var(--text-muted);max-width:300px;">
+            Mulai salah satu lab terlebih dahulu untuk melihat nilai dan mencetak bukti PDF.
           </div>
-          <button type="button" id="btn-js-go-catalog" class="btn btn-primary btn-sm">Buka Katalog Jobsheet</button>
+          <button type="button" id="btn-js-go-catalog" class="btn btn-primary btn-sm">Pilih Praktikum</button>
         </div>
       `;
       body.querySelector('#btn-js-go-catalog')?.addEventListener('click', () => {
-        this.activeTab = 'catalog';
+        this.activeTab = 'basic';
         this._syncTabUI();
         this._renderModalBody();
       });
@@ -483,35 +751,35 @@ export class JobsheetPanel {
       <div class="js-submit-layout">
         <div class="js-score-banner ${evalState.isComplete ? 'is-complete' : ''}">
           <div>
-            <div style="font-size:11px;font-weight:700;text-transform:uppercase;opacity:0.8;">${escapeHtml(evalState.jobsheet.code)} • ${escapeHtml(evalState.jobsheet.level)}</div>
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;opacity:0.8;">${escapeHtml(evalState.jobsheet.code)} &middot; ${escapeHtml(evalState.jobsheet.level)}</div>
             <div style="font-size:14px;font-weight:700;margin-top:2px;">${escapeHtml(evalState.jobsheet.title)}</div>
-            <div style="font-size:11.5px;margin-top:2px;">Progres: ${evalState.passedCount}/${evalState.totalCount} target tuntas</div>
+            <div style="font-size:11.5px;margin-top:2px;">${evalState.passedCount}/${evalState.totalCount} target tuntas</div>
           </div>
           <div class="js-score-big">${evalState.score}<span>/100</span></div>
         </div>
 
         <div class="js-box">
-          <div class="js-box-title">${uiIcon('user', 14)} Identitas Siswa (Untuk Bukti Penilaian Guru)</div>
+          <div class="js-box-title">${uiIcon('user', 14)} <span>Identitas Siswa</span></div>
           <div class="js-form-grid">
             <label class="js-field">
-              <span>Nama Lengkap Siswa</span>
-              <input type="text" id="js-sub-name" value="${escapeHtml(savedName)}" placeholder="Contoh: Ahmad Pratama">
+              <span>Nama Lengkap</span>
+              <input type="text" id="js-sub-name" value="${escapeHtml(savedName)}" placeholder="Nama siswa">
             </label>
             <label class="js-field">
               <span>Kelas</span>
-              <input type="text" id="js-sub-class" value="${escapeHtml(savedClass)}" placeholder="Contoh: XI TJKT 1">
+              <input type="text" id="js-sub-class" value="${escapeHtml(savedClass)}" placeholder="XI TJKT 1">
             </label>
             <label class="js-field">
-              <span>Nomor Absen</span>
-              <input type="text" id="js-sub-num" value="${escapeHtml(savedNum)}" placeholder="Contoh: 12">
+              <span>No. Absen</span>
+              <input type="text" id="js-sub-num" value="${escapeHtml(savedNum)}" placeholder="12">
             </label>
           </div>
-          <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
+          <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
             <button type="button" id="btn-js-export-pdf" class="btn btn-primary btn-sm" style="flex:1;">
-              ${uiIcon('printer', 13)} <span>Cetak Bukti Praktikum PDF (1 Halaman)</span>
+              ${uiIcon('printer', 13)} <span>Cetak Bukti PDF</span>
             </button>
             <button type="button" id="btn-js-export-submit-json" class="btn btn-secondary btn-sm">
-              ${uiIcon('download', 13)} <span>Unduh Proyek Jawaban (.json)</span>
+              ${uiIcon('download', 13)} <span>Unduh .json</span>
             </button>
           </div>
           <div id="js-sub-checksum-box" class="js-checksum-box" style="display:none;"></div>
@@ -591,6 +859,10 @@ export class JobsheetPanel {
       return;
     }
 
+    const isBasicLab = js.track === 'basic-syllabus' || js.setupMode === 'topology-canvas';
+    const nextBasicLab = isBasicLab ? this.jobsheetEngine?.getNextBasicLab?.(js.id) : null;
+    const canGoNext = Boolean(nextBasicLab && evalState.score >= 75);
+
     this.trackerEl.innerHTML = `
       <div class="js-tracker-head">
         <div class="js-tracker-title-wrap">
@@ -629,15 +901,27 @@ export class JobsheetPanel {
       </div>
 
       <div class="js-tracker-actions">
-        <button type="button" id="btn-tracker-jump" class="btn btn-secondary btn-sm" title="Arahkan kamera 3D ke gedung target jobsheet">
-          ${uiIcon('target', 12)} <span>Gedung</span>
-        </button>
-        <button type="button" id="btn-tracker-restart" class="btn btn-secondary btn-sm" title="Reset arena dan ulangi jobsheet">
+        ${isBasicLab ? `
+          <button type="button" id="btn-tracker-check" class="btn btn-secondary btn-sm" title="Periksa jawaban saat ini">
+            ${uiIcon('check-circle', 12)} <span>Cek</span>
+          </button>
+        ` : `
+          <button type="button" id="btn-tracker-jump" class="btn btn-secondary btn-sm" title="Arahkan kamera 3D ke gedung target jobsheet">
+            ${uiIcon('target', 12)} <span>Gedung</span>
+          </button>
+        `}
+        <button type="button" id="btn-tracker-restart" class="btn btn-secondary btn-sm" title="Reset arena dan ulangi lab">
           ${uiIcon('rotate-ccw', 12)} <span>Ulangi</span>
         </button>
-        <button type="button" id="btn-tracker-submit" class="btn btn-primary btn-sm" style="flex:1;">
-          ${uiIcon('award', 12)} <span>${evalState.isComplete ? 'Cetak Nilai PDF' : 'Kumpulkan'}</span>
-        </button>
+        ${canGoNext ? `
+          <button type="button" id="btn-tracker-next-lab" class="btn btn-primary btn-sm" style="flex:1;" title="Lanjut ke ${escapeHtml(nextBasicLab.title)}">
+            ${uiIcon('arrow-right', 12)} <span>Lanjut ${escapeHtml(nextBasicLab.code)}</span>
+          </button>
+        ` : `
+          <button type="button" id="btn-tracker-submit" class="btn btn-primary btn-sm" style="flex:1;">
+            ${uiIcon('award', 12)} <span>${evalState.isComplete ? 'Cetak Nilai PDF' : 'Kumpulkan'}</span>
+          </button>
+        `}
       </div>
     `;
 
@@ -654,6 +938,16 @@ export class JobsheetPanel {
         else this.expandedHintIds.add(tid);
         this.renderTracker(this.jobsheetEngine?.lastEvaluation || evalState);
       });
+    });
+
+    this.trackerEl.querySelector('#btn-tracker-check')?.addEventListener('click', () => {
+      this.jobsheetEngine?.evaluateAll?.();
+    });
+
+    this.trackerEl.querySelector('#btn-tracker-next-lab')?.addEventListener('click', () => {
+      if (nextBasicLab) {
+        this.jobsheetEngine?.startJobsheet?.(nextBasicLab.id);
+      }
     });
 
     this.trackerEl.querySelector('#btn-tracker-jump')?.addEventListener('click', () => {

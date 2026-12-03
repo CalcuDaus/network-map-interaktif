@@ -53,7 +53,8 @@ const MIKROTIK_CMD_CATALOG = [
 const CISCO_CMD_CATALOG = [
   { cmd: 'enable', desc: 'Masuk ke Privileged EXEC mode' },
   { cmd: 'configure terminal', desc: 'Masuk ke Global Configuration mode' },
-  { cmd: 'interface ', desc: 'Pilih interface/port yang akan dikonfigurasi' },
+  { cmd: 'interface ', desc: 'Pilih interface/port atau sub-interface (mis. Gi0/0.10)' },
+  { cmd: 'encapsulation dot1q ', desc: 'Aktifkan 802.1Q VLAN tagging pada sub-interface router' },
   { cmd: 'ip address ', desc: 'Tetapkan IP dan Subnet Mask pada interface terpilih' },
   { cmd: 'no shutdown', desc: 'Aktifkan port secara administratif (UP)' },
   { cmd: 'shutdown', desc: 'Nonaktifkan port secara administratif (DOWN)' },
@@ -62,7 +63,9 @@ const CISCO_CMD_CATALOG = [
   { cmd: 'switchport access vlan ', desc: 'Tetapkan VLAN ID untuk access port' },
   { cmd: 'switchport trunk allowed vlan ', desc: 'Tentukan daftar VLAN yang diizinkan di trunk' },
   { cmd: 'ip default-gateway ', desc: 'Atur Default Gateway L2/Host' },
-  { cmd: 'ip route ', desc: 'Tambahkan static route L3' },
+  { cmd: 'ip route ', desc: 'Tambahkan static route L3 (ip route <net> <mask> <nextHop>)' },
+  { cmd: 'ip nat inside source list 1 interface ', desc: 'Aktifkan NAT Overload / Masquerade ke WAN' },
+  { cmd: 'ip helper-address ', desc: 'Teruskan broadcast DHCP ke server di subnet lain' },
   { cmd: 'hostname ', desc: 'Ubah nama host perangkat' },
   { cmd: 'show ip interface brief', desc: 'Ringkasan IP & status semua interface' },
   { cmd: 'show vlan brief', desc: 'Tampilkan daftar VLAN dan keanggotaan port' },
@@ -577,18 +580,19 @@ export class TerminalSessionEngine {
     const nslookupM = cmd.match(/^nslookup\s+([^\s]+)/i);
     if (nslookupM) {
       const query = nslookupM[1];
-      const match = (this.deviceManager?.getAllDevices?.() || []).find((d) =>
-        String(d.name || '').toLowerCase() === query.toLowerCase() ||
-        String(d.network?.hostname || '').toLowerCase() === query.toLowerCase() ||
-        String(d.network?.ip || '') === query
-      );
-      const dnsIp = dev.network?.dns || '8.8.8.8';
+      const dnsIp = dev.network?.dns || '(belum diatur)';
+      const dnsRes = this.simulator?.resolveDnsDomain?.(dev.id, query);
+      if (dnsRes?.ok) {
+        return {
+          updated: false,
+          osType: 'host-cmd',
+          output: `Server:  ${dnsRes.dnsServerName || 'dns.local'}\nAddress:  ${dnsRes.dnsServerIp || dnsIp}\n\nName:    ${dnsRes.domain || query}\nAddress:  ${dnsRes.resolvedIp || '0.0.0.0'}`
+        };
+      }
       return {
         updated: false,
         osType: 'host-cmd',
-        output: match
-          ? `Server:  dns.smartschool.local\nAddress:  ${dnsIp}\n\nName:    ${match.network?.hostname || match.name}\nAddress:  ${match.network?.ip || '0.0.0.0'}`
-          : `Server:  dns.smartschool.local\nAddress:  ${dnsIp}\n\n*** dns.smartschool.local can't find ${query}: Non-existent domain`
+        output: `Server:  ${dnsIp}\nAddress:  ${dnsIp}\n\n*** Gagal menemukan ${query}: ${dnsRes?.reason || 'Non-existent domain'}`
       };
     }
 

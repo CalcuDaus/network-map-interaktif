@@ -1,7 +1,7 @@
 
 
 # Project Memory — network-map-interaktif
-> 111 notes | Score threshold: >40
+> 121 notes | Score threshold: >40
 
 ## Safety — Never Run Destructive Commands
 
@@ -18,21 +18,34 @@
 
 **Stack:** JavaScript · DB: MySQL
 
-## 📝 NOTE: 1 uncommitted file(s) in working tree.\n\n## Active: `js/map`
+## 📝 NOTE: 1 uncommitted file(s) in working tree.\n\n## Important Warnings
 
-- **Fixed null crash in Math — offloads heavy computation off the main thread — confirmed 6x**
-- **how-it-works in map-3d-nextgen-perf.js**
-- **Fixed null crash in Emerald — hardens HTTP security headers — confirmed 4x**
-- **Fixed null crash in Math — hardens HTTP security headers**
-- **Fixed null crash in Remove — hardens HTTP security headers**
+- **gotcha in state-manager.js** — File updated (external): js/core/state-manager.js
+
+Content summary (55
+
+## Active: `.`
+
+- **what-changed in index.html — confirmed 3x**
+- **decision in index.html**
+- **gotcha in state-manager.js**
+- **trade-off in index.html**
+- **what-changed in index.html**
 
 ## Project Standards
 
+- what-changed in index.html — confirmed 3x
+- 🟢 Edited index.html (5 changes, 15min) — confirmed 3x
+- 🟢 Edited docker-compose.yml (73 changes, 8min) — confirmed 3x
+- convention in .gitignore
+- convention in .gitignore
 - Fixed null crash in Math — offloads heavy computation off the main thread — confirmed 6x
 - Fixed null crash in Emerald — hardens HTTP security headers — confirmed 4x
-- Fixed null crash in Quick — prevents XSS injection attacks — confirmed 4x
-- Git Commit: feat: implement 3D map engine subsystems, layouts, and works — confirmed 3x
-- Git Commit: feat: add core UI components, layout, topology simulation, a — confirmed 3x
+- convention in .gitignore
+
+## Recent Decisions
+
+- decision in index.html
 
 ## Learned Patterns
 
