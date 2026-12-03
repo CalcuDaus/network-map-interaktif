@@ -5,6 +5,7 @@
 
 import { stateManager } from '../core/state-manager.js';
 import { eventBus } from '../core/event-bus.js';
+import { showConfirmDialog, showAlertDialog } from './confirm-modal.js';
 
 export class ProjectModal {
   /**
@@ -138,7 +139,11 @@ export class ProjectModal {
         const brandBadge = document.querySelector('.brand-badge');
         if (brandBadge) brandBadge.textContent = newName;
         await this.projectStorage.saveCurrentProject();
-        alert('Nama proyek berhasil diperbarui!');
+        await showAlertDialog({
+          title: 'Nama Proyek Diperbarui',
+          message: 'Nama proyek berhasil diperbarui!',
+          tone: 'success'
+        });
         this.hide();
       }
     });
@@ -164,32 +169,60 @@ export class ProjectModal {
     document.getElementById('btn-force-save')?.addEventListener('click', async () => {
       const ok = await this.projectStorage.saveCurrentProject();
       if (ok) {
-        alert('Proyek berhasil disimpan!');
+        await showAlertDialog({
+          title: 'Tersimpan',
+          message: 'Proyek berhasil disimpan!',
+          tone: 'success'
+        });
       } else {
-        alert('Anda sedang dalam Mode Tamu. Silakan masuk ke akun teknisi (klik tombol Mode Tamu di kanan atas) untuk menyimpan konfigurasi.');
+        await showAlertDialog({
+          title: 'Mode Tamu',
+          message: 'Anda sedang dalam Mode Tamu. Silakan masuk ke akun teknisi (klik tombol Mode Tamu di kanan atas) untuk menyimpan konfigurasi.',
+          tone: 'info'
+        });
       }
     });
 
     // Reset Demo Data
     document.getElementById('btn-reset-demo')?.addEventListener('click', async () => {
-      if (confirm('Muat ulang 8 perangkat & 7 kabel sampel kampus default? Perubahan yang belum diekspor akan hilang.')) {
+      const confirmed = await showConfirmDialog({
+        title: 'Muat Ulang Data Sampel?',
+        message: 'Muat ulang 8 perangkat & 7 kabel sampel kampus default? Perubahan yang belum diekspor akan hilang.',
+        confirmText: 'Muat Ulang',
+        danger: true
+      });
+      if (confirmed) {
         window.__netmap?.seedSampleTopology();
         await this.projectStorage.saveCurrentProject();
-        alert('Data sampel berhasil dimuat ulang!');
+        await showAlertDialog({
+          title: 'Data Sampel Dimuat',
+          message: 'Data sampel berhasil dimuat ulang!',
+          tone: 'success'
+        });
         this.hide();
       }
     });
 
     // Clear All
     document.getElementById('btn-clear-all')?.addEventListener('click', async () => {
-      if (confirm('PERINGATAN: Yakin ingin menghapus SELURUH perangkat dan kabel untuk membuat proyek kosong baru?')) {
+      const confirmed = await showConfirmDialog({
+        title: 'Kosongkan Proyek?',
+        message: 'PERINGATAN: Yakin ingin menghapus SELURUH perangkat dan kabel untuk membuat proyek kosong baru?',
+        confirmText: 'Hapus Semua',
+        danger: true
+      });
+      if (confirmed) {
         if (this.projectStorage?.authManager && !this.projectStorage.authManager.isAuthenticated()) {
           this.projectStorage.createNewGuestBlankCanvas('SmartSchool NetMap');
         } else {
           this.projectStorage.clearCanvasToEmpty('SmartSchool NetMap');
           await this.projectStorage.saveCurrentProject();
         }
-        alert('Semua perangkat dan kabel telah dikosongkan.');
+        await showAlertDialog({
+          title: 'Kanvas Dikosongkan',
+          message: 'Semua perangkat dan kabel telah dikosongkan.',
+          tone: 'success'
+        });
         this.hide();
       }
     });

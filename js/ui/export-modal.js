@@ -8,6 +8,7 @@ import { CsvExporter } from '../export/csv-exporter.js';
 import { SnapshotExporter } from '../export/snapshot-exporter.js';
 import { PdfReportGenerator } from '../export/pdf-report-generator.js';
 import { stateManager } from '../core/state-manager.js';
+import { showConfirmDialog, showAlertDialog } from './confirm-modal.js';
 
 export class ExportModal {
   /**
@@ -176,12 +177,25 @@ export class ExportModal {
 
       const result = await JsonImporterExporter.importJson(file);
       if (!result.isValid) {
-        alert('Gagal memulihkan proyek:\n' + result.errors.join('\n'));
+        await showAlertDialog({
+          title: 'Gagal Memulihkan Proyek',
+          message: result.errors.join('\n'),
+          tone: 'danger'
+        });
       } else {
-        if (confirm(`Pulihkan proyek "${result.project.name}" (${result.project.devices.length} perangkat, ${result.project.connections.length} kabel)? Perubahan lokal yang belum disimpan akan digantikan.`)) {
+        const confirmed = await showConfirmDialog({
+          title: 'Pulihkan Proyek?',
+          message: `Pulihkan proyek "${result.project.name}" (${result.project.devices.length} perangkat, ${result.project.connections.length} kabel)? Perubahan lokal yang belum disimpan akan digantikan.`,
+          confirmText: 'Pulihkan'
+        });
+        if (confirmed) {
           this.projectStorage.deserializeProject(result.project);
           await this.projectStorage.saveCurrentProject();
-          alert('Proyek berhasil dipulihkan!');
+          await showAlertDialog({
+            title: 'Berhasil',
+            message: 'Proyek berhasil dipulihkan!',
+            tone: 'success'
+          });
           this.hide();
         }
       }
@@ -258,7 +272,11 @@ export class ExportModal {
         });
       } catch (err) {
         console.error('[ExportModal] PDF generation failed:', err);
-        alert('Gagal membuat laporan PDF: ' + err.message);
+        await showAlertDialog({
+          title: 'Gagal Membuat Laporan PDF',
+          message: err.message || 'Terjadi kesalahan saat membuat berkas PDF.',
+          tone: 'danger'
+        });
       } finally {
         btn.innerHTML = prevHtml;
         btn.disabled = false;

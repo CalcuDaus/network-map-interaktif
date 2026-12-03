@@ -5,6 +5,7 @@
  */
 
 import { eventBus } from '../core/event-bus.js';
+import { showAlertDialog } from './confirm-modal.js';
 
 export class MapScaleModal {
   /**
@@ -194,7 +195,11 @@ export class MapScaleModal {
     applyBtn?.addEventListener('click', () => {
       const val = parseFloat(customInput?.value || '400');
       if (isNaN(val) || val <= 0) {
-        alert('Harap masukkan angka meter yang valid (> 0)');
+        showAlertDialog({
+          title: 'Nilai Tidak Valid',
+          message: 'Harap masukkan angka meter yang valid (> 0).',
+          tone: 'info'
+        });
         return;
       }
 

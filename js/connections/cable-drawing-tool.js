@@ -6,6 +6,7 @@
 import { eventBus } from '../core/event-bus.js';
 import { stateManager } from '../core/state-manager.js';
 import { coordinateSystem } from '../map/coordinate-system.js';
+import { showAlertDialog } from '../ui/confirm-modal.js';
 
 export class CableDrawingTool {
   /**
@@ -324,7 +325,11 @@ export class CableDrawingTool {
 
   handleDestinationSelected(destDeviceId) {
     if (destDeviceId === this.sourceDeviceId) {
-      alert('Perangkat tujuan tidak boleh sama dengan perangkat sumber!');
+      showAlertDialog({
+        title: 'Koneksi Tidak Valid',
+        message: 'Perangkat tujuan tidak boleh sama dengan perangkat sumber!',
+        tone: 'info'
+      });
       return;
     }
 

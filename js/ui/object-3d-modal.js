@@ -8,6 +8,7 @@ import { eventBus } from '../core/event-bus.js';
 import { stateManager } from '../core/state-manager.js';
 import { OBJECT3D_PRESETS, BUILTIN_ROOM_BUILDING_PRESETS, createBuildingRoomPresetData, getDefaultObject3dPassThrough } from '../map/map-3d-models.js';
 import { clamp, generateId, uiIcon } from '../utils/helpers.js';
+import { showAlertDialog } from './confirm-modal.js';
 
 const PRESET_LIST = [
   { id: 'pole', label: 'Tiang CCTV', icon: 'flag' },
@@ -409,7 +410,11 @@ export class Object3DModal {
       const selDevId = this.deviceManager?.selectedDeviceId;
       const dev = selDevId ? this.deviceManager.getDeviceById(selDevId) : null;
       if (!dev?.position) {
-        alert('Pilih salah satu perangkat di peta terlebih dahulu.');
+        showAlertDialog({
+          title: 'Perangkat Belum Dipilih',
+          message: 'Pilih salah satu perangkat di peta terlebih dahulu.',
+          tone: 'info'
+        });
         return;
       }
       this.panelEl.querySelector('#o3d-x').value = dev.position.x.toFixed(3);
@@ -585,13 +590,21 @@ export class Object3DModal {
   handleMountButtonClick() {
     const selectedDevices = this.deviceManager?.getSelectedDevices?.() || [];
     if (selectedDevices.length === 0) {
-      alert('Pilih satu atau lebih perangkat (CCTV, AP, Switch, Server) di peta terlebih dahulu.');
+      showAlertDialog({
+        title: 'Perangkat Belum Dipilih',
+        message: 'Pilih satu atau lebih perangkat (CCTV, AP, Switch, Server) di peta terlebih dahulu.',
+        tone: 'info'
+      });
       return;
     }
     const selObjId = stateManager.getSelectedObject3dId();
     const obj = selObjId ? stateManager.getObject3dById(selObjId) : null;
     if (!obj) {
-      alert('Pilih objek 3D tujuan terlebih dahulu (klik objek di peta 3D atau dari Daftar Objek 3D).');
+      showAlertDialog({
+        title: 'Objek 3D Belum Dipilih',
+        message: 'Pilih objek 3D tujuan terlebih dahulu (klik objek di peta 3D atau dari Daftar Objek 3D).',
+        tone: 'info'
+      });
       return;
     }
 

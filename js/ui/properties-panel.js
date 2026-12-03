@@ -11,6 +11,7 @@ import { clamp, formatDecimals, uiIcon, escapeHtml } from '../utils/helpers.js';
 import { getDefaultObject3dPassThrough, ROAD3D_PRESETS, isFence3DStyle, getRoad3DTotalLength } from '../map/map-3d-models.js';
 import { NETWORK_ICON_DEFS, getDeviceIconSvg, getDefaultIconForType } from '../devices/device-icon-factory.js';
 import { metersToPixels, calculateCoverageArea, formatCoverageArea } from '../devices/wireless-coverage.js';
+import { showConfirmDialog, showAlertDialog } from './confirm-modal.js';
 
 export class PropertiesPanel {
   /**
@@ -1260,9 +1261,17 @@ export class PropertiesPanel {
       this.deviceManager.deselectDevice();
     });
 
-    document.getElementById('btn-multi-delete')?.addEventListener('click', () => {
+    document.getElementById('btn-multi-delete')?.addEventListener('click', async () => {
       const count = this.deviceManager.getSelectedDeviceIds?.().length || 0;
-      if (count > 0 && confirm(`Hapus ${count} perangkat terpilih beserta seluruh kabelnya?`)) {
+      if (count <= 0) return;
+      const confirmed = await showConfirmDialog({
+        title: 'Hapus Perangkat',
+        message: `Hapus ${count} perangkat terpilih beserta seluruh kabelnya?`,
+        tip: 'Tindakan ini dapat dibatalkan sewaktu-waktu dengan menekan Ctrl + Z (Undo).',
+        confirmText: 'Hapus',
+        danger: true
+      });
+      if (confirmed) {
         this.deviceManager.deleteSelectedDevices();
       }
     });
@@ -1270,7 +1279,11 @@ export class PropertiesPanel {
     // Copy ID
     document.getElementById('btn-copy-id')?.addEventListener('click', () => {
       navigator.clipboard.writeText(devId).then(() => {
-        alert(`ID "${devId}" berhasil disalin ke clipboard`);
+        showAlertDialog({
+          title: 'Berhasil Disalin',
+          message: `ID "${devId}" berhasil disalin ke clipboard.`,
+          tone: 'success'
+        });
       });
     });
 
@@ -1352,7 +1365,11 @@ export class PropertiesPanel {
         const file = e.target.files?.[0];
         if (!file) return;
         if (file.size > 3 * 1024 * 1024) {
-          alert('Ukuran berkas terlalu besar. Silakan pilih gambar di bawah 3MB.');
+          showAlertDialog({
+            title: 'Berkas Terlalu Besar',
+            message: 'Ukuran berkas terlalu besar. Silakan pilih gambar di bawah 3MB.',
+            tone: 'danger'
+          });
           return;
         }
         const reader = new FileReader();
@@ -1722,8 +1739,16 @@ export class PropertiesPanel {
     });
 
     // Delete
-    document.getElementById('btn-delete-device')?.addEventListener('click', () => {
-      if (confirm(`Yakin ingin menghapus perangkat "${this.currentDevice.name}"?`)) {
+    document.getElementById('btn-delete-device')?.addEventListener('click', async () => {
+      const devName = this.currentDevice?.name || devId;
+      const confirmed = await showConfirmDialog({
+        title: 'Hapus Perangkat',
+        message: `Yakin ingin menghapus perangkat "${devName}"?`,
+        tip: 'Tindakan ini dapat dibatalkan sewaktu-waktu dengan menekan Ctrl + Z (Undo).',
+        confirmText: 'Hapus',
+        danger: true
+      });
+      if (confirmed) {
         this.deviceManager.deleteDevice(devId);
       }
     });

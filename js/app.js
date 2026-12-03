@@ -51,6 +51,7 @@ import { JobsheetPanel } from './ui/jobsheet-panel.js';
 import { OnboardingModal } from './ui/onboarding-modal.js';
 import { FeatureTour } from './ui/feature-tour.js';
 import { WorkspaceController } from './core/workspace-controller.js';
+import { showConfirmDialog, showAlertDialog, isAppDialogOpen } from './ui/confirm-modal.js';
 import { clamp, isMobileTouchDevice } from './utils/helpers.js';
 
 class NetMapApp {
@@ -726,7 +727,11 @@ class NetMapApp {
       const res = await JsonImporterExporter.importJson(file);
       importInput.value = '';
       if (!res.isValid || !res.project) {
-        alert('File JSON tidak valid:\n' + (res.errors || []).join('\n'));
+        await showAlertDialog({
+          title: 'File JSON Tidak Valid',
+          message: (res.errors || []).join('\n') || 'Format berkas proyek tidak dikenali.',
+          tone: 'danger'
+        });
         return;
       }
       this.projectStorage.deserializeProject(res.project);
@@ -761,7 +766,11 @@ class NetMapApp {
     const isAuth = this.authManager.isAuthenticated();
     const isSandbox = Boolean(stateManager.isStudentSandbox?.());
     if (isAuth && !isSandbox && !this.authManager.canWriteActiveWorkspace?.()) {
-      alert('Server Utama sedang terkunci (Read-Only). Gunakan Sandbox Praktik atau buka kunci password server.');
+      await showAlertDialog({
+        title: 'Server Utama Terkunci',
+        message: 'Server Utama sedang terkunci (Read-Only). Gunakan Sandbox Praktik atau buka kunci password server.',
+        tone: 'info'
+      });
       return;
     }
 
@@ -772,8 +781,14 @@ class NetMapApp {
       (stateManager.getObjects3d?.()?.length || 0) > 0 ||
       (stateManager.getRoads3d?.()?.length || 0) > 0;
 
-    if (hasContent && typeof confirm === 'function') {
-      const ok = confirm('Buat kanvas baru kosong? Seluruh objek di kanvas saat ini akan dihapus (klik Simpan (.JSON) terlebih dahulu bila ingin menyimpan cadangan file).');
+    if (hasContent) {
+      const ok = await showConfirmDialog({
+        title: 'Buat Kanvas Baru?',
+        message: 'Seluruh objek di kanvas saat ini akan dihapus.',
+        tip: 'Klik Simpan (.JSON) terlebih dahulu bila ingin menyimpan cadangan file.',
+        confirmText: 'Buat Kanvas Baru',
+        danger: true
+      });
       if (!ok) return;
     }
 
@@ -1351,8 +1366,8 @@ class NetMapApp {
         }
       }
 
-      // Don't trigger map shortcuts while DeviceDetailModal or AuthModal is open
-      if (this.deviceDetailModal?.isOpen() || this.authModal?.isOpen()) {
+      // Don't trigger map shortcuts while modal dialogs are open
+      if (this.deviceDetailModal?.isOpen() || this.authModal?.isOpen() || isAppDialogOpen()) {
         return;
       }
 
@@ -1889,50 +1904,97 @@ class NetMapApp {
   deleteCurrentSelection() {
     const selectedIds = this.deviceManager?.getSelectedDeviceIds?.() || [];
     if (selectedIds.length > 1) {
-      if (confirm(`Hapus ${selectedIds.length} perangkat terpilih beserta seluruh kabelnya?`)) {
-        this.deviceManager.deleteSelectedDevices();
-      }
+      const count = selectedIds.length;
+      showConfirmDialog({
+        title: 'Hapus Perangkat',
+        message: `Hapus ${count} perangkat terpilih beserta seluruh kabelnya?`,
+        tip: 'Tindakan ini dapat dibatalkan sewaktu-waktu dengan menekan Ctrl + Z (Undo).',
+        confirmText: 'Hapus',
+        danger: true
+      }).then((ok) => {
+        if (ok) this.deviceManager.deleteSelectedDevices();
+      });
       return true;
     }
     if (this.deviceManager?.selectedDeviceId) {
       const curDev = this.deviceManager.getDeviceById(this.deviceManager.selectedDeviceId);
-      if (curDev && confirm(`Hapus perangkat "${curDev.name}" beserta seluruh kabelnya?`)) {
-        this.deviceManager.deleteDevice(curDev.id);
+      if (curDev) {
+        const devId = curDev.id;
+        showConfirmDialog({
+          title: 'Hapus Perangkat',
+          message: `Hapus perangkat "${curDev.name}" beserta seluruh kabelnya?`,
+          tip: 'Tindakan ini dapat dibatalkan sewaktu-waktu dengan menekan Ctrl + Z (Undo).',
+          confirmText: 'Hapus',
+          danger: true
+        }).then((ok) => {
+          if (ok) this.deviceManager.deleteDevice(devId);
+        });
       }
       return true;
     }
     if (this.cableManager?.selectedCableId) {
       const curCab = this.cableManager.getConnectionById(this.cableManager.selectedCableId);
-      if (curCab && confirm(`Hapus jalur kabel "${curCab.name}"?`)) {
-        this.cableManager.deleteConnection(curCab.id);
+      if (curCab) {
+        const cabId = curCab.id;
+        showConfirmDialog({
+          title: 'Hapus Jalur Kabel',
+          message: `Hapus jalur kabel "${curCab.name}"?`,
+          tip: 'Tindakan ini dapat dibatalkan sewaktu-waktu dengan menekan Ctrl + Z (Undo).',
+          confirmText: 'Hapus',
+          danger: true
+        }).then((ok) => {
+          if (ok) this.cableManager.deleteConnection(cabId);
+        });
       }
       return true;
     }
     const selObj3dId = stateManager.getSelectedObject3dId?.();
     if (selObj3dId) {
       const curObj3d = stateManager.getObject3dById?.(selObj3dId);
-      if (curObj3d && confirm(`Hapus objek 3D "${curObj3d.name || selObj3dId}"?`)) {
-        stateManager.deleteObject3d(selObj3dId);
+      if (curObj3d) {
+        showConfirmDialog({
+          title: 'Hapus Objek 3D',
+          message: `Hapus objek 3D "${curObj3d.name || selObj3dId}"?`,
+          confirmText: 'Hapus',
+          danger: true
+        }).then((ok) => {
+          if (ok) stateManager.deleteObject3d(selObj3dId);
+        });
       }
       return true;
     }
     const selRoom3dId = stateManager.getSelectedRoom3dId?.();
     if (selRoom3dId) {
       const curRoom3d = stateManager.getRoom3dById?.(selRoom3dId);
-      if (curRoom3d && confirm(`Hapus ruangan 3D "${curRoom3d.name || selRoom3dId}"?`)) {
-        stateManager.deleteRoom3d?.(selRoom3dId);
+      if (curRoom3d) {
+        showConfirmDialog({
+          title: 'Hapus Ruangan 3D',
+          message: `Hapus ruangan 3D "${curRoom3d.name || selRoom3dId}"?`,
+          confirmText: 'Hapus',
+          danger: true
+        }).then((ok) => {
+          if (ok) stateManager.deleteRoom3d?.(selRoom3dId);
+        });
       }
       return true;
     }
     const selRoad3dId = stateManager.getSelectedRoad3dId?.();
     if (selRoad3dId) {
       const curRoad3d = stateManager.getRoad3dById?.(selRoad3dId);
-      if (curRoad3d && confirm(`Hapus jalan 3D "${curRoad3d.name || selRoad3dId}"?`)) {
-        if (this.map3DEngine?.roadBuildState?.roadId === selRoad3dId) {
-          this.map3DEngine.roadBuildState = null;
-          this.map3DEngine.clearGroup?.(this.map3DEngine.roadPreviewGroup);
-        }
-        stateManager.deleteRoad3d?.(selRoad3dId);
+      if (curRoad3d) {
+        showConfirmDialog({
+          title: 'Hapus Jalan 3D',
+          message: `Hapus jalan 3D "${curRoad3d.name || selRoad3dId}"?`,
+          confirmText: 'Hapus',
+          danger: true
+        }).then((ok) => {
+          if (!ok) return;
+          if (this.map3DEngine?.roadBuildState?.roadId === selRoad3dId) {
+            this.map3DEngine.roadBuildState = null;
+            this.map3DEngine.clearGroup?.(this.map3DEngine.roadPreviewGroup);
+          }
+          stateManager.deleteRoad3d?.(selRoad3dId);
+        });
       }
       return true;
     }

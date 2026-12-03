@@ -16,6 +16,7 @@ import {
   calculateNetworkPerformanceMetrics
 } from '../connections/cable-library.js';
 import { evaluateCableNeatness } from '../connections/cable-routing-engine.js';
+import { showConfirmDialog, showAlertDialog } from './confirm-modal.js';
 
 export class ConnectionPanel {
   /**
@@ -586,7 +587,11 @@ export class ConnectionPanel {
     // Copy ID
     document.getElementById('btn-copy-cable-id')?.addEventListener('click', () => {
       navigator.clipboard.writeText(cableId).then(() => {
-        alert(`ID Kabel "${cableId}" berhasil disalin`);
+        showAlertDialog({
+          title: 'Berhasil Disalin',
+          message: `ID Kabel "${cableId}" berhasil disalin.`,
+          tone: 'success'
+        });
       });
     });
 
@@ -898,8 +903,16 @@ export class ConnectionPanel {
     });
 
     // Delete cable
-    document.getElementById('btn-delete-cable')?.addEventListener('click', () => {
-      if (confirm(`Yakin ingin menghapus jalur kabel "${this.currentCable.name}"?`)) {
+    document.getElementById('btn-delete-cable')?.addEventListener('click', async () => {
+      const cabName = this.currentCable?.name || cableId;
+      const confirmed = await showConfirmDialog({
+        title: 'Hapus Jalur Kabel',
+        message: `Yakin ingin menghapus jalur kabel "${cabName}"?`,
+        tip: 'Tindakan ini dapat dibatalkan sewaktu-waktu dengan menekan Ctrl + Z (Undo).',
+        confirmText: 'Hapus',
+        danger: true
+      });
+      if (confirmed) {
         this.cableManager.deleteConnection(cableId);
       }
     });

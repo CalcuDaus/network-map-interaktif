@@ -9,6 +9,7 @@ import { stateManager } from '../core/state-manager.js';
 import { getDefaultSpatial3d, getDefaultDevicePorts, BUILTIN_GLB_MODELS } from '../devices/device-schema.js';
 import { extractGlbCustomPorts } from '../map/map-3d-models.js';
 import { uiIcon } from '../utils/helpers.js';
+import { showAlertDialog } from './confirm-modal.js';
 
 export class Device3DModelModal {
   /**
@@ -246,7 +247,11 @@ export class Device3DModelModal {
       const file = e.target.files?.[0];
       if (!file) return;
       if (file.size > 12 * 1024 * 1024) {
-        alert('Ukuran file model 3D terlalu besar (> 12 MB). Gunakan file .glb yang lebih ringkas (< 5 MB) agar lancar di browser.');
+        showAlertDialog({
+          title: 'Berkas Terlalu Besar',
+          message: 'Ukuran file model 3D terlalu besar (> 12 MB). Gunakan file .glb yang lebih ringkas (< 5 MB) agar lancar di browser.',
+          tone: 'danger'
+        });
         return;
       }
       const reader = new FileReader();
@@ -478,7 +483,13 @@ export class Device3DModelModal {
   async scanGlbPorts(url, silentIfEmpty = false) {
     const statusEl = this.modalEl.querySelector('#dev3d-port-scan-status');
     if (!url) {
-      if (!silentIfEmpty) alert('Masukkan URL atau unggah file .GLB terlebih dahulu untuk memindai port 3D.');
+      if (!silentIfEmpty) {
+        await showAlertDialog({
+          title: 'Model .GLB Belum Dipilih',
+          message: 'Masukkan URL atau unggah file .GLB terlebih dahulu untuk memindai port 3D.',
+          tone: 'info'
+        });
+      }
       return;
     }
     try {
@@ -514,7 +525,11 @@ export class Device3DModelModal {
   show(preferredDeviceId = null) {
     const devices = this.deviceManager.getAllDevices();
     if (devices.length === 0) {
-      alert('Belum ada perangkat di peta. Tambahkan perangkat terlebih dahulu sebelum mengatur model 3D-nya.');
+      showAlertDialog({
+        title: 'Belum Ada Perangkat',
+        message: 'Belum ada perangkat di peta. Tambahkan perangkat terlebih dahulu sebelum mengatur model 3D-nya.',
+        tone: 'info'
+      });
       return;
     }
 

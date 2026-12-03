@@ -10,6 +10,7 @@ import { stateManager } from '../core/state-manager.js';
 import { getDeviceDefByType, DEVICE_CATEGORIES, DEVICE_STATUSES } from '../devices/device-library.js';
 import { getDeviceIconSvg, getDefaultIconForType } from '../devices/device-icon-factory.js';
 import { CABLE_CATEGORIES } from '../connections/cable-library.js';
+import { showConfirmDialog } from './confirm-modal.js';
 
 export class ContextMenu {
   /**
@@ -675,7 +676,7 @@ export class ContextMenu {
    * Direct shortcut action: Confirm & Delete Device
    * @param {Object} device 
    */
-  confirmAndDeleteDevice(device) {
+  async confirmAndDeleteDevice(device) {
     this.hide();
     if (!device) return;
 
@@ -683,13 +684,13 @@ export class ContextMenu {
     const cableCount = connectedCables.length;
     const cableWarning = cableCount > 0 ? `\n(termasuk ${cableCount} jalur kabel yang terhubung)` : '';
 
-    const confirmFn = (typeof window !== 'undefined' && typeof window.confirm === 'function')
-      ? window.confirm
-      : (typeof confirm === 'function' ? confirm : () => true);
-
-    const confirmed = confirmFn(
-      `Hapus perangkat "${device.name}"${cableWarning}?\n\nTip: Tindakan ini dapat dibatalkan sewaktu-waktu dengan menekan Ctrl + Z (Undo).`
-    );
+    const confirmed = await showConfirmDialog({
+      title: 'Hapus Perangkat',
+      message: `Hapus perangkat "${device.name}"${cableWarning}?`,
+      tip: 'Tindakan ini dapat dibatalkan sewaktu-waktu dengan menekan Ctrl + Z (Undo).',
+      confirmText: 'Hapus',
+      danger: true
+    });
 
     if (confirmed) {
       const devName = device.name;
@@ -702,17 +703,17 @@ export class ContextMenu {
    * Direct shortcut action: Confirm & Delete Cable
    * @param {Object} cable 
    */
-  confirmAndDeleteCable(cable) {
+  async confirmAndDeleteCable(cable) {
     this.hide();
     if (!cable) return;
 
-    const confirmFn = (typeof window !== 'undefined' && typeof window.confirm === 'function')
-      ? window.confirm
-      : (typeof confirm === 'function' ? confirm : () => true);
-
-    const confirmed = confirmFn(
-      `Hapus jalur kabel "${cable.name}"?\n\nTip: Tindakan ini dapat dibatalkan sewaktu-waktu dengan menekan Ctrl + Z (Undo).`
-    );
+    const confirmed = await showConfirmDialog({
+      title: 'Hapus Jalur Kabel',
+      message: `Hapus jalur kabel "${cable.name}"?`,
+      tip: 'Tindakan ini dapat dibatalkan sewaktu-waktu dengan menekan Ctrl + Z (Undo).',
+      confirmText: 'Hapus',
+      danger: true
+    });
 
     if (confirmed) {
       const cabName = cable.name;

@@ -11,6 +11,7 @@ import { NETWORK_ICON_DEFS, getDeviceIconSvg, getDefaultIconForType } from '../d
 import { BUILTIN_GLB_MODELS, getDefaultDevicePorts } from '../devices/device-schema.js';
 import { extractGlbCustomPorts } from '../map/map-3d-models.js';
 import { clamp } from '../utils/helpers.js';
+import { showAlertDialog } from './confirm-modal.js';
 
 export class CustomDeviceModal {
   /**
@@ -625,7 +626,11 @@ export class CustomDeviceModal {
       const file = e.target.files?.[0];
       if (!file) return;
       if (file.size > 12 * 1024 * 1024) {
-        alert('Ukuran file model 3D terlalu besar (> 12 MB).');
+        showAlertDialog({
+          title: 'Berkas Terlalu Besar',
+          message: 'Ukuran file model 3D terlalu besar (> 12 MB).',
+          tone: 'danger'
+        });
         return;
       }
       const reader = new FileReader();
@@ -685,7 +690,11 @@ export class CustomDeviceModal {
 
   processImageFile(file) {
     if (file.size > 2 * 1024 * 1024) {
-      alert('Ukuran file gambar melebihi batas 2MB. Pilih file gambar yang lebih kecil.');
+      showAlertDialog({
+        title: 'Berkas Terlalu Besar',
+        message: 'Ukuran file gambar melebihi batas 2MB. Pilih file gambar yang lebih kecil.',
+        tone: 'danger'
+      });
       return;
     }
 
@@ -778,8 +787,11 @@ export class CustomDeviceModal {
     const name = nameInput?.value?.trim();
 
     if (!name) {
-      alert('Silakan masukkan Nama Perangkat terlebih dahulu.');
-      nameInput?.focus();
+      showAlertDialog({
+        title: 'Nama Perangkat Wajib Diisi',
+        message: 'Silakan masukkan Nama Perangkat terlebih dahulu.',
+        tone: 'info'
+      }).then(() => nameInput?.focus());
       return;
     }
 

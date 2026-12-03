@@ -11,6 +11,7 @@ import { getEndDeviceSlots } from '../devices/end-device-slots.js';
 import { eventBus } from '../core/event-bus.js';
 import { stateManager } from '../core/state-manager.js';
 import { isMobileTouchDevice } from '../utils/helpers.js';
+import { showConfirmDialog } from './confirm-modal.js';
 
 export class DevicePalette {
   /**
@@ -488,12 +489,18 @@ export class DevicePalette {
     // Delete Custom Template Buttons
     const deleteBtns = this.container.querySelectorAll('.btn-delete-template');
     deleteBtns.forEach((btn) => {
-      btn.addEventListener('click', (e) => {
+      btn.addEventListener('click', async (e) => {
         e.stopPropagation();
         const tmplId = btn.getAttribute('data-template-id');
         const tmpl = this.customTemplates.find((t) => t.id === tmplId);
         const name = tmpl?.name || 'ini';
-        if (confirm(`Hapus template perangkat kustom "${name}" dari Library?`)) {
+        const confirmed = await showConfirmDialog({
+          title: 'Hapus Template',
+          message: `Hapus template perangkat kustom "${name}" dari Library?`,
+          confirmText: 'Hapus',
+          danger: true
+        });
+        if (confirmed) {
           this.removeCustomTemplate(tmplId);
         }
       });

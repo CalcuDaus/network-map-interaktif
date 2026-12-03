@@ -13,6 +13,7 @@ import {
   getDefaultRoomPassThrough
 } from '../map/map-3d-models.js';
 import { clamp, generateId, uiIcon } from '../utils/helpers.js';
+import { showAlertDialog } from './confirm-modal.js';
 
 export class Room3DModal {
   /**
@@ -338,7 +339,11 @@ export class Room3DModal {
         this.modalEl.querySelector('#r3d-x').value = dev.position.x.toFixed(3);
         this.modalEl.querySelector('#r3d-y').value = dev.position.y.toFixed(3);
       } else {
-        alert('Pilih salah satu perangkat terlebih dahulu agar koordinatnya dapat disalin.');
+        showAlertDialog({
+          title: 'Perangkat Belum Dipilih',
+          message: 'Pilih salah satu perangkat terlebih dahulu agar koordinatnya dapat disalin.',
+          tone: 'info'
+        });
       }
     });
 
@@ -583,7 +588,11 @@ export class Room3DModal {
   saveRoomFromForm() {
     const name = (this.modalEl.querySelector('#r3d-name')?.value || '').trim();
     if (!name) {
-      alert('Nama ruangan 3D wajib diisi.');
+      showAlertDialog({
+        title: 'Nama Ruangan Wajib Diisi',
+        message: 'Nama ruangan 3D wajib diisi.',
+        tone: 'info'
+      });
       return;
     }
 

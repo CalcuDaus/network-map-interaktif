@@ -16,6 +16,7 @@ import {
 import { getDeviceIconSvg, getDefaultIconForType } from '../devices/device-icon-factory.js';
 import { eventBus } from '../core/event-bus.js';
 import { stateManager } from '../core/state-manager.js';
+import { showConfirmDialog } from './confirm-modal.js';
 
 const MIKROTIK_TYPES = new Set(MIKROTIK_CATALOG.map((i) => i.type));
 const RUIJIE_TYPES = new Set(RUIJIE_CATALOG.map((i) => i.type));
@@ -461,10 +462,17 @@ export class DeviceLayersPanel {
       this.deviceManager.duplicateDevice(selId);
     });
 
-    this.container.querySelector('#btn-ps-footer-delete')?.addEventListener('click', () => {
+    this.container.querySelector('#btn-ps-footer-delete')?.addEventListener('click', async () => {
       const selectedIds = this.deviceManager.getSelectedDeviceIds?.() || [];
       if (selectedIds.length > 1) {
-        if (confirm(`Hapus ${selectedIds.length} perangkat terpilih dari peta?`)) {
+        const confirmed = await showConfirmDialog({
+          title: 'Hapus Perangkat',
+          message: `Hapus ${selectedIds.length} perangkat terpilih dari peta?`,
+          tip: 'Tindakan ini dapat dibatalkan sewaktu-waktu dengan menekan Ctrl + Z (Undo).',
+          confirmText: 'Hapus',
+          danger: true
+        });
+        if (confirmed) {
           this.deviceManager.deleteSelectedDevices();
         }
         return;
@@ -472,8 +480,17 @@ export class DeviceLayersPanel {
       const selId = this.deviceManager.selectedDeviceId;
       if (!selId) return;
       const dev = this.deviceManager.getDeviceById(selId);
-      if (dev && confirm(`Hapus perangkat "${dev.name}" dari peta?`)) {
-        this.deviceManager.deleteDevice(selId);
+      if (dev) {
+        const confirmed = await showConfirmDialog({
+          title: 'Hapus Perangkat',
+          message: `Hapus perangkat "${dev.name}" dari peta?`,
+          tip: 'Tindakan ini dapat dibatalkan sewaktu-waktu dengan menekan Ctrl + Z (Undo).',
+          confirmText: 'Hapus',
+          danger: true
+        });
+        if (confirmed) {
+          this.deviceManager.deleteDevice(selId);
+        }
       }
     });
   }
