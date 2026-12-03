@@ -24,6 +24,8 @@ import {
   create3DRoadGroup,
   ROAD3D_PRESETS,
   isFence3DStyle,
+  isHedge3DStyle,
+  setFoliageQualityMode,
   getRoad3DTotalLength,
   OBJECT3D_PRESETS,
   loadCustomGlbModel,
@@ -437,6 +439,7 @@ export class Map3DEngine {
     dirLight.shadow.mapSize.height = 1024;
     this.dirLight = dirLight;
     this.scene.add(dirLight);
+    setFoliageQualityMode(this.graphicsQuality);
     this.applyGraphicsQuality();
 
     this.scene.add(this.groundGroup);
@@ -2134,16 +2137,28 @@ export class Map3DEngine {
     });
     bar.querySelector('#input-road3d-width')?.addEventListener('change', (ev) => {
       const selRoad = stateManager.getRoad3dById?.(stateManager.getSelectedRoad3dId?.());
-      const isFence = isFence3DStyle(selRoad || this.activeRoad3dConfig);
-      applyPatch({ widthMeters: isFence ? clamp(Number(ev.target.value) || 0.24, 0.12, 1.5) : clamp(Number(ev.target.value) || 1.55, 0.6, 24) });
+      const curCfg = selRoad || this.activeRoad3dConfig;
+      const isHedge = isHedge3DStyle(curCfg);
+      const isFence = isFence3DStyle(curCfg);
+      const nextW = isHedge
+        ? clamp(Number(ev.target.value) || 0.80, 0.30, 2.6)
+        : (isFence ? clamp(Number(ev.target.value) || 0.24, 0.12, 1.5) : clamp(Number(ev.target.value) || 1.55, 0.6, 24));
+      applyPatch({ widthMeters: nextW });
     });
     bar.querySelector('#input-road3d-height')?.addEventListener('change', (ev) => {
-      applyPatch({ heightMeters: clamp(Number(ev.target.value) || 1.35, 0.45, 5.5) });
+      const selRoad = stateManager.getRoad3dById?.(stateManager.getSelectedRoad3dId?.());
+      const isHedge = isHedge3DStyle(selRoad || this.activeRoad3dConfig);
+      applyPatch({ heightMeters: clamp(Number(ev.target.value) || 0.85, isHedge ? 0.30 : 0.45, isHedge ? 3.2 : 5.5) });
     });
     bar.querySelector('#input-road3d-slab-len')?.addEventListener('change', (ev) => {
       const selRoad = stateManager.getRoad3dById?.(stateManager.getSelectedRoad3dId?.());
-      const isFence = isFence3DStyle(selRoad || this.activeRoad3dConfig);
-      applyPatch({ slabLengthMeters: isFence ? clamp(Number(ev.target.value) || 3.0, 1.2, 8.0) : clamp(Number(ev.target.value) || 0.64, 0.2, 6.0) });
+      const curCfg = selRoad || this.activeRoad3dConfig;
+      const isHedge = isHedge3DStyle(curCfg);
+      const isFence = isFence3DStyle(curCfg);
+      const nextLen = isHedge
+        ? clamp(Number(ev.target.value) || 0.56, 0.30, 2.4)
+        : (isFence ? clamp(Number(ev.target.value) || 3.0, 1.2, 8.0) : clamp(Number(ev.target.value) || 0.64, 0.2, 6.0));
+      applyPatch({ slabLengthMeters: nextLen });
     });
     bar.querySelector('#input-road3d-slab-gap')?.addEventListener('change', (ev) => {
       const selRoad = stateManager.getRoad3dById?.(stateManager.getSelectedRoad3dId?.());
@@ -2214,6 +2229,7 @@ export class Map3DEngine {
 
     const cfg = selRoad || this.activeRoad3dConfig || ROAD3D_PRESETS['stepping-slab'];
     const isFence = isFence3DStyle(cfg);
+    const isHedge = isHedge3DStyle(cfg);
     const isSchoolAsphalt = cfg.style === 'asphalt-school-gravel' || cfg.style === 'asphalt-courtyard';
     const titleEl = bar.querySelector('#road3d-bar-title-text');
     const styleSel = bar.querySelector('#select-road3d-style');
@@ -2232,24 +2248,28 @@ export class Map3DEngine {
     const btnFinish = bar.querySelector('#btn-road3d-finish-chain');
     const btnDel = bar.querySelector('#btn-road3d-delete');
 
-    if (titleEl) titleEl.textContent = isFence ? 'Pagar 3D' : 'Jalan 3D';
+    if (titleEl) titleEl.textContent = isHedge ? 'Semak 3D' : (isFence ? 'Pagar 3D' : 'Jalan 3D');
     if (styleSel) styleSel.value = cfg.style || 'stepping-slab';
     if (modeSel) modeSel.value = cfg.pathMode === 'straight' ? 'straight' : 'smooth';
-    if (lblW) lblW.textContent = isFence ? 'Tebal(m)' : 'Lebar(m)';
-    if (lblLen) lblLen.textContent = isFence ? 'Tiang(m)' : 'Papan(m)';
+    if (lblW) lblW.textContent = isHedge ? 'Lebar(m)' : (isFence ? 'Tebal(m)' : 'Lebar(m)');
+    if (lblLen) lblLen.textContent = isHedge ? 'Rumpun(m)' : (isFence ? 'Tiang(m)' : 'Papan(m)');
     if (lblGap) lblGap.textContent = isSchoolAsphalt ? 'Bahu(m)' : 'Celah(m)';
     if (heightField) heightField.style.display = isFence ? 'inline-flex' : 'none';
-    if (heightInp) heightInp.value = String(Number(cfg.heightMeters ?? 1.35).toFixed(2));
+    if (heightInp) {
+      heightInp.min = isHedge ? '0.30' : '0.45';
+      heightInp.max = isHedge ? '3.2' : '5.5';
+      heightInp.value = String(Number(cfg.heightMeters ?? (isHedge ? 0.85 : 1.35)).toFixed(2));
+    }
     if (widthInp) {
-      widthInp.min = isFence ? '0.12' : '0.6';
-      widthInp.max = isFence ? '1.5' : '24';
+      widthInp.min = isHedge ? '0.30' : (isFence ? '0.12' : '0.6');
+      widthInp.max = isHedge ? '2.6' : (isFence ? '1.5' : '24');
       widthInp.step = isFence ? '0.02' : '0.1';
-      widthInp.value = String(Number(cfg.widthMeters ?? (isFence ? 0.24 : 1.55)).toFixed(2));
+      widthInp.value = String(Number(cfg.widthMeters ?? (isHedge ? 0.80 : (isFence ? 0.24 : 1.55))).toFixed(2));
     }
     if (slabLenInp) {
-      slabLenInp.min = isFence ? '1.2' : '0.2';
-      slabLenInp.max = isFence ? '8' : '6';
-      slabLenInp.value = String(Number(cfg.slabLengthMeters ?? (isFence ? 3.0 : 0.64)).toFixed(2));
+      slabLenInp.min = isHedge ? '0.30' : (isFence ? '1.2' : '0.2');
+      slabLenInp.max = isHedge ? '2.4' : (isFence ? '8' : '6');
+      slabLenInp.value = String(Number(cfg.slabLengthMeters ?? (isHedge ? 0.56 : (isFence ? 3.0 : 0.64))).toFixed(2));
     }
     if (slabGapInp) {
       slabGapInp.min = isSchoolAsphalt ? '0' : (isFence ? '0.04' : '0.01');

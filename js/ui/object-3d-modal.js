@@ -17,6 +17,7 @@ const PRESET_LIST = [
   { id: 'box', label: 'Balok 3D', icon: 'box' },
   { id: 'cylinder', label: 'Silinder', icon: 'cylinder' },
   { id: 'wall', label: 'Dinding', icon: 'brick-wall' },
+  { id: 'flower-hedge', label: 'Semak Bunga', icon: 'flower-2' },
   { id: 'table', label: 'Meja NOC', icon: 'table-2' },
   { id: 'cabinet', label: 'Box Panel ODP', icon: 'archive' }
 ];
@@ -238,11 +239,11 @@ export class Object3DModal {
           <!-- Material & Options -->
           <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; padding-top: 4px; border-top: 1px dashed var(--border-color);">
             <div style="display: flex; flex-direction: column; gap: 2px;">
-              <label style="font-size: 10px; font-weight: 600;">Warna</label>
+              <label id="o3d-lbl-color" style="font-size: 10px; font-weight: 600;">Warna</label>
               <input type="color" id="o3d-color" style="width: 100%; height: 26px; border: 1px solid var(--border-color); border-radius: 4px;">
             </div>
             <div style="display: flex; flex-direction: column; gap: 2px;">
-              <label style="font-size: 10px; font-weight: 600;">Aksen/Tepi</label>
+              <label id="o3d-lbl-accent" style="font-size: 10px; font-weight: 600;">Aksen/Tepi</label>
               <input type="color" id="o3d-accent" style="width: 100%; height: 26px; border: 1px solid var(--border-color); border-radius: 4px;">
             </div>
             <div style="display: flex; flex-direction: column; gap: 2px;">
@@ -694,8 +695,17 @@ export class Object3DModal {
   toggleArmCheckboxVisibility(shape) {
     const wrap = this.panelEl?.querySelector('#o3d-has-arm-wrap');
     if (wrap) {
-      wrap.style.display = shape === 'pole' ? 'inline-flex' : 'none';
+      const show = shape === 'pole' || shape === 'flower-hedge';
+      wrap.style.display = show ? 'inline-flex' : 'none';
+      const span = wrap.querySelector('span');
+      if (span) {
+        span.textContent = shape === 'flower-hedge' ? 'Bunga Mekar' : 'Lengan Tiang';
+      }
     }
+    const lblColor = this.panelEl?.querySelector('#o3d-lbl-color');
+    const lblAccent = this.panelEl?.querySelector('#o3d-lbl-accent');
+    if (lblColor) lblColor.textContent = shape === 'flower-hedge' ? 'Warna Daun' : 'Warna';
+    if (lblAccent) lblAccent.textContent = shape === 'flower-hedge' ? 'Warna Bunga' : 'Aksen/Tepi';
   }
 
   highlightActivePresetButton() {

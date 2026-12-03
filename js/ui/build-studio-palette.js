@@ -10,6 +10,7 @@ import {
   OBJECT3D_PRESETS,
   ROAD3D_PRESETS,
   isFence3DStyle,
+  isHedge3DStyle,
   createBuildingRoomPresetData
 } from '../map/map-3d-models.js';
 import { escapeHtml, generateId, uiIcon } from '../utils/helpers.js';
@@ -83,6 +84,7 @@ const OBJECT_ICON_MAP = {
   box: 'box',
   cylinder: 'box',
   wall: 'layers',
+  'flower-hedge': 'trees',
   table: 'columns',
   cabinet: 'sliders'
 };
@@ -154,20 +156,23 @@ export class BuildStudioPalette {
 
     Object.entries(ROAD3D_PRESETS).forEach(([style, preset]) => {
       const isFence = isFence3DStyle(preset);
+      const isHedge = isHedge3DStyle(preset);
       const isSchoolAsphalt = style === 'asphalt-school-gravel' || style === 'asphalt-courtyard';
       entries.push({
         kind: 'road',
         id: style,
         category: isFence ? 'fence' : 'road',
-        badge: isFence ? 'Pagar 3D' : 'Jalan 3D',
-        icon: uiIcon(isFence ? 'shield' : 'route', 15),
-        color: isFence ? (preset.curbColor || '#78a238') : (preset.slabColor || '#94a3b8'),
+        badge: isHedge ? 'Taman 3D' : (isFence ? 'Pagar 3D' : 'Jalan 3D'),
+        icon: uiIcon(isHedge ? 'trees' : (isFence ? 'shield' : 'route'), 15),
+        color: isHedge ? (preset.slabColor || '#3a6b24') : (isFence ? (preset.curbColor || '#78a238') : (preset.slabColor || '#94a3b8')),
         name: preset.name || style,
-        subtitle: isFence
-          ? `Tinggi ${preset.heightMeters}m • Tebal ${preset.widthMeters}m • Tiang/${preset.slabLengthMeters}m`
-          : (isSchoolAsphalt
-            ? `Aspal Lebar ${preset.widthMeters}m • Bahu Kerikil ${preset.sideGutterMeters}m`
-            : `Lebar ${preset.widthMeters}m • Jalur ${preset.pathMode === 'smooth' ? 'Lengkung' : 'Lurus'}`),
+        subtitle: isHedge
+          ? `Tinggi ${preset.heightMeters}m • Lebar ${preset.widthMeters}m • Jalur Bebas Lengkung/Lurus`
+          : (isFence
+            ? `Tinggi ${preset.heightMeters}m • Tebal ${preset.widthMeters}m • Tiang/${preset.slabLengthMeters}m`
+            : (isSchoolAsphalt
+              ? `Aspal Lebar ${preset.widthMeters}m • Bahu Kerikil ${preset.sideGutterMeters}m`
+              : `Lebar ${preset.widthMeters}m • Jalur ${preset.pathMode === 'smooth' ? 'Lengkung' : 'Lurus'}`)),
         dimsText: isFence ? `T ${preset.heightMeters}m` : `L ${preset.widthMeters}m`,
         preset
       });

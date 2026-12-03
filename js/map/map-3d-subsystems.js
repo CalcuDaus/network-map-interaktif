@@ -20,6 +20,7 @@ import { DEVICE_CATEGORIES, DEVICE_STATUSES } from '../devices/device-library.js
 import { getDefaultSpatial3d, getDefaultDevicePorts } from '../devices/device-schema.js';
 import { CABLE_CATEGORIES } from '../connections/cable-library.js';
 import { createUltraDetailTextureSet, buildUltraEnvironmentRig } from './map-3d-ultra-env.js';
+import { setFoliageQualityMode } from './map-3d-foliage.js';
 import {
   createDevice3DMesh,
   create3DLabelSprite,
@@ -3168,7 +3169,8 @@ class Map3DSubsystemsMixin {
         if (isArchitecturalSurface && (mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial)) {
           if (!mat.userData) mat.userData = {};
           const isGlass = Boolean(mat.transparent && (Number(mat.opacity) || 1) < 0.72);
-          if (ultraSurfaceBump && !isGlass && !mat.normalMap && (!mat.bumpMap || mat.userData._ultraMicroBump)) {
+          const preserveFoliage = Boolean(mat.userData._preserveFoliageDetail);
+          if (!preserveFoliage && ultraSurfaceBump && !isGlass && !mat.normalMap && (!mat.bumpMap || mat.userData._ultraMicroBump)) {
             mat.bumpMap = ultraSurfaceBump;
             mat.bumpScale = 0.032;
             mat.userData._ultraMicroBump = true;
@@ -3287,13 +3289,21 @@ class Map3DSubsystemsMixin {
     const normalized = valid ? mode : "standard";
     const prev = this.graphicsQuality;
     this.graphicsQuality = normalized;
+    setFoliageQualityMode(normalized);
     try {
       typeof localStorage !== 'undefined' && localStorage.setItem("netmap_3d_quality_v1", normalized);
     } catch {
     }
     const res = this.applyGraphicsQuality();
-    if (prev !== normalized && this.isActive && this.isInitialized && (normalized === 'ultra' || prev === 'ultra' || normalized === 'lite' || prev === 'lite')) {
-      this.syncCables?.();
+    if (prev !== normalized && this.isActive && this.isInitialized) {
+      if (normalized === 'ultra' || prev === 'ultra' || normalized === 'lite' || prev === 'lite') {
+        this.syncCables?.();
+      }
+      // Rebuild any organic 3D foliage hedges/bushes so their leaf texture & polygon tier match the new quality preset!
+      const hasHedgeObj = this.objects3dGroup?.children?.some?.((c) => c?.userData?.isFoliageHedge);
+      const hasHedgeRoad = this.roadsGroup?.children?.some?.((c) => c?.userData?.isFoliageHedge);
+      if (hasHedgeObj) this.syncObjects3d?.();
+      if (hasHedgeRoad) this.syncRoads?.();
     }
     eventBus.emit("map3d:quality-changed", { quality: normalized, profile: this.getGraphicsQualityProfile(normalized) });
     return normalized;
@@ -3303,6 +3313,7 @@ class Map3DSubsystemsMixin {
   }
   applyGraphicsQuality() {
     const profile = this.getGraphicsQualityProfile(this.graphicsQuality);
+    setFoliageQualityMode(profile.key);
     const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
     const targetRatio = Math.min(dpr, profile.maxDpr);
     const maxGpuTex = this.renderer?.capabilities?.maxTextureSize || 4096;

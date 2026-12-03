@@ -8,7 +8,7 @@ import { stateManager } from '../core/state-manager.js';
 import { DEVICE_CATEGORIES, DEVICE_STATUSES, DEVICE_CATALOG } from '../devices/device-library.js';
 import { validateIp, validateMac, validateVlan, getDefaultSpatial3d, FUNDING_SOURCE_PRESETS } from '../devices/device-schema.js';
 import { clamp, formatDecimals, uiIcon, escapeHtml } from '../utils/helpers.js';
-import { getDefaultObject3dPassThrough, ROAD3D_PRESETS, isFence3DStyle, getRoad3DTotalLength } from '../map/map-3d-models.js';
+import { getDefaultObject3dPassThrough, ROAD3D_PRESETS, isFence3DStyle, isHedge3DStyle, getRoad3DTotalLength } from '../map/map-3d-models.js';
 import { NETWORK_ICON_DEFS, getDeviceIconSvg, getDefaultIconForType } from '../devices/device-icon-factory.js';
 import { metersToPixels, calculateCoverageArea, formatCoverageArea } from '../devices/wireless-coverage.js';
 import { showConfirmDialog, showAlertDialog } from './confirm-modal.js';
@@ -71,6 +71,7 @@ export class PropertiesPanel {
 
     const preset = ROAD3D_PRESETS[road.style] || ROAD3D_PRESETS['stepping-slab'];
     const isFence = isFence3DStyle(road);
+    const isHedge = isHedge3DStyle(road);
     const isSchoolAsphalt = road.style === 'asphalt-school-gravel' || road.style === 'asphalt-courtyard';
     const engine = this.getMap3DEngine?.() || null;
     const totalLen = engine?.normToWorld
@@ -95,7 +96,7 @@ export class PropertiesPanel {
       <div class="prop-o3d-card" id="prop-road3d-panel" data-road3d-id="${escapeHtml(road.id)}">
         <div class="roomdoc-header" style="margin-bottom: 2px;">
           <div class="roomdoc-title-wrap">
-            <div class="roomdoc-eyebrow">${isFence ? 'Properti Pagar 3D Modular' : 'Properti Jalan 3D'}</div>
+            <div class="roomdoc-eyebrow">${isHedge ? 'Properti Semak &amp; Taman 3D' : (isFence ? 'Properti Pagar 3D Modular' : 'Properti Jalan 3D')}</div>
             <h3 class="roomdoc-title">
               ${escapeHtml(road.name || preset.name)}
               ${isFence ? `
@@ -153,33 +154,33 @@ export class PropertiesPanel {
           </label>
 
           <label class="prop-o3d-field">
-            <span>${isFence ? 'Tebal / Lebar Dinding (m)' : 'Lebar Jalan Aspal / Jalur (m)'}</span>
+            <span>${isHedge ? 'Lebar Rumpun Semak (m)' : (isFence ? 'Tebal / Lebar Dinding (m)' : 'Lebar Jalan Aspal / Jalur (m)')}</span>
             <div style="display:flex;gap:6px;align-items:center;">
-              <input type="range" id="prop-road3d-width-slider" min="${isFence ? '0.12' : '0.6'}" max="${isFence ? '1.5' : '24'}" step="${isFence ? '0.02' : '0.1'}" value="${widthVal.toFixed(2)}" style="flex:1;">
-              <input type="number" id="prop-road3d-width" min="${isFence ? '0.12' : '0.6'}" max="${isFence ? '1.5' : '24'}" step="${isFence ? '0.02' : '0.1'}" value="${widthVal.toFixed(2)}" style="width:68px;">
+              <input type="range" id="prop-road3d-width-slider" min="${isHedge ? '0.30' : (isFence ? '0.12' : '0.6')}" max="${isHedge ? '2.6' : (isFence ? '1.5' : '24')}" step="${isFence ? '0.02' : '0.1'}" value="${widthVal.toFixed(2)}" style="flex:1;">
+              <input type="number" id="prop-road3d-width" min="${isHedge ? '0.30' : (isFence ? '0.12' : '0.6')}" max="${isHedge ? '2.6' : (isFence ? '1.5' : '24')}" step="${isFence ? '0.02' : '0.1'}" value="${widthVal.toFixed(2)}" style="width:68px;">
             </div>
             <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">
-              ${(isFence ? [0.18, 0.24, 0.35, 0.5] : [3.5, 5.2, 8.5, 12]).map((v) => `<button type="button" class="btn btn-secondary btn-xs prop-road3d-w-preset" data-val="${v}">${v}m</button>`).join('')}
+              ${(isHedge ? [0.55, 0.80, 1.15, 1.6] : (isFence ? [0.18, 0.24, 0.35, 0.5] : [3.5, 5.2, 8.5, 12])).map((v) => `<button type="button" class="btn btn-secondary btn-xs prop-road3d-w-preset" data-val="${v}">${v}m</button>`).join('')}
             </div>
           </label>
 
           ${isFence ? `
           <label class="prop-o3d-field">
-            <span>Tinggi Pagar / Tembok (m)</span>
+            <span>${isHedge ? 'Tinggi Semak (m)' : 'Tinggi Pagar / Tembok (m)'}</span>
             <div style="display:flex;gap:6px;align-items:center;">
-              <input type="range" id="prop-road3d-height-slider" min="0.45" max="5.5" step="0.05" value="${heightVal.toFixed(2)}" style="flex:1;">
-              <input type="number" id="prop-road3d-height" min="0.45" max="5.5" step="0.05" value="${heightVal.toFixed(2)}" style="width:68px;">
+              <input type="range" id="prop-road3d-height-slider" min="${isHedge ? '0.30' : '0.45'}" max="${isHedge ? '3.2' : '5.5'}" step="0.05" value="${heightVal.toFixed(2)}" style="flex:1;">
+              <input type="number" id="prop-road3d-height" min="${isHedge ? '0.30' : '0.45'}" max="${isHedge ? '3.2' : '5.5'}" step="0.05" value="${heightVal.toFixed(2)}" style="width:68px;">
             </div>
             <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">
-              ${[1.35, 1.8, 2.45, 3.0].map((v) => `<button type="button" class="btn btn-secondary btn-xs prop-road3d-h-preset" data-val="${v}">${v}m</button>`).join('')}
+              ${(isHedge ? [0.55, 0.85, 1.2, 1.65] : [1.35, 1.8, 2.45, 3.0]).map((v) => `<button type="button" class="btn btn-secondary btn-xs prop-road3d-h-preset" data-val="${v}">${v}m</button>`).join('')}
             </div>
           </label>
           ` : ''}
 
           <div class="roomdoc-grid-2">
             <label class="prop-o3d-field">
-              <span>${isFence ? 'Jarak Tiang (m)' : 'Segmen / Papan (m)'}</span>
-              <input type="number" id="prop-road3d-slab-len" min="${isFence ? '1.2' : '0.2'}" max="${isFence ? '8' : '6'}" step="0.1" value="${slabLenVal.toFixed(2)}">
+              <span>${isHedge ? 'Jarak Rumpun (m)' : (isFence ? 'Jarak Tiang (m)' : 'Segmen / Papan (m)')}</span>
+              <input type="number" id="prop-road3d-slab-len" min="${isHedge ? '0.30' : (isFence ? '1.2' : '0.2')}" max="${isHedge ? '2.4' : (isFence ? '8' : '6')}" step="0.05" value="${slabLenVal.toFixed(2)}">
             </label>
             ${isSchoolAsphalt ? `
             <label class="prop-o3d-field">
@@ -214,11 +215,11 @@ export class PropertiesPanel {
           </div>
           <div class="roomdoc-grid-2">
             <label class="prop-o3d-field">
-              <span>${isFence ? 'Warna Dinding' : 'Warna Aspal / Jalan'}</span>
+              <span>${isHedge ? 'Warna Daun Semak' : (isFence ? 'Warna Dinding' : 'Warna Aspal / Jalan')}</span>
               <input type="color" id="prop-road3d-slab-color" value="${escapeHtml(slabColor)}">
             </label>
             <label class="prop-o3d-field">
-              <span>${isFence ? 'Warna List Atas' : 'Warna Kanstin Tepi'}</span>
+              <span>${isHedge ? 'Warna Bunga / Pucuk' : (isFence ? 'Warna List Atas' : 'Warna Kanstin Tepi')}</span>
               <input type="color" id="prop-road3d-curb-color" value="${escapeHtml(curbColor)}">
             </label>
           </div>
@@ -226,8 +227,8 @@ export class PropertiesPanel {
           <label class="roomdoc-collision-toggle" style="margin-top:6px;">
             <input type="checkbox" id="prop-road3d-has-slots" ${hasSlots ? 'checked' : ''}>
             <div>
-              <strong>Lubang Celah Vertikal (Roster)</strong>
-              <div class="roomdoc-collision-hint">Tampilkan celah ventilasi vertikal pada panel dinding pagar.</div>
+              <strong>${isHedge ? 'Tampilkan Bunga Mekar' : 'Lubang Celah Vertikal (Roster)'}</strong>
+              <div class="roomdoc-collision-hint">${isHedge ? 'Tampilkan kuntum bunga warna-warni di sela-sela daun semak.' : 'Tampilkan celah ventilasi vertikal pada panel dinding pagar.'}</div>
             </div>
           </label>
           <label class="roomdoc-collision-toggle">
@@ -304,7 +305,9 @@ export class PropertiesPanel {
     const wInp = root.querySelector('#prop-road3d-width');
     const wSlider = root.querySelector('#prop-road3d-width-slider');
     const applyW = (rawVal) => {
-      const v = isFence ? clamp(Number(rawVal) || 0.24, 0.12, 1.5) : clamp(Number(rawVal) || 4.5, 0.6, 24);
+      const v = isHedge
+        ? clamp(Number(rawVal) || 0.80, 0.30, 2.6)
+        : (isFence ? clamp(Number(rawVal) || 0.24, 0.12, 1.5) : clamp(Number(rawVal) || 4.5, 0.6, 24));
       if (wInp) wInp.value = v.toFixed(2);
       if (wSlider) wSlider.value = v.toFixed(2);
       commitPatch({ widthMeters: Number(v.toFixed(2)) });
@@ -318,7 +321,7 @@ export class PropertiesPanel {
     const hInp = root.querySelector('#prop-road3d-height');
     const hSlider = root.querySelector('#prop-road3d-height-slider');
     const applyH = (rawVal) => {
-      const v = clamp(Number(rawVal) || 1.35, 0.45, 5.5);
+      const v = clamp(Number(rawVal) || (isHedge ? 0.85 : 1.35), isHedge ? 0.30 : 0.45, isHedge ? 3.2 : 5.5);
       if (hInp) hInp.value = v.toFixed(2);
       if (hSlider) hSlider.value = v.toFixed(2);
       commitPatch({ heightMeters: Number(v.toFixed(2)) });
@@ -330,7 +333,9 @@ export class PropertiesPanel {
     });
 
     root.querySelector('#prop-road3d-slab-len')?.addEventListener('change', (ev) => {
-      const v = isFence ? clamp(Number(ev.target.value) || 3.0, 1.2, 8.0) : clamp(Number(ev.target.value) || 0.64, 0.2, 6.0);
+      const v = isHedge
+        ? clamp(Number(ev.target.value) || 0.56, 0.30, 2.4)
+        : (isFence ? clamp(Number(ev.target.value) || 3.0, 1.2, 8.0) : clamp(Number(ev.target.value) || 0.64, 0.2, 6.0));
       commitPatch({ slabLengthMeters: Number(v.toFixed(2)) });
     });
     root.querySelector('#prop-road3d-gutter')?.addEventListener('change', (ev) => {

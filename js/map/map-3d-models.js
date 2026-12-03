@@ -6,6 +6,15 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import {
+  setFoliageQualityMode,
+  getFoliageQualityMode,
+  isHedge3DStyle,
+  populateBoxHedge3DGroup,
+  create3DGardenHedgePathGroup
+} from './map-3d-foliage.js';
+
+export { setFoliageQualityMode, getFoliageQualityMode, isHedge3DStyle };
 
 const gltfLoader = new GLTFLoader();
 const glbCache = new Map(); // url -> Promise<THREE.Group>
@@ -3781,6 +3790,7 @@ export function getDefaultRoomPassThrough(room) {
 export function getDefaultObject3dPassThrough(obj) {
   if (!obj || typeof obj !== 'object') return false;
   if (typeof obj.passThrough === 'boolean') return obj.passThrough;
+  if (obj.shape === 'flower-hedge') return false;
   const ident = `${obj.preset || ''} ${obj.name || ''} ${obj.label || ''}`;
   if (/wastafel|keran/i.test(ident)) return false;
   if (/pohon.*(kecil|palem)|semak|rumput|bush|shrub/i.test(ident)) return true;
@@ -4380,6 +4390,25 @@ export const OBJECT3D_PRESETS = {
     showEdges: true,
     showLabel: false
   },
+  'flower-hedge': {
+    shape: 'flower-hedge',
+    name: 'Semak Bunga 3D',
+    widthMeters: 2.8,
+    depthMeters: 0.82,
+    heightMeters: 0.85,
+    elevationMeters: 0,
+    rotationX: 0,
+    rotationY: 0,
+    rotationZ: 0,
+    color: '#3a6b24',
+    accentColor: '#f43f5e',
+    opacity: 1,
+    showEdges: false,
+    hasArm: true,
+    hasFlowers: true,
+    passThrough: false,
+    showLabel: false
+  },
   table: {
     shape: 'table',
     name: 'Meja NOC',
@@ -4624,6 +4653,8 @@ export function createCustomObject3DGroup(obj, normToWorldFn, isSelected = false
     attachSketchupEdges(ped, edgeColor, showEdges);
     attachSketchupEdges(cab, edgeColor, showEdges);
     attachSketchupEdges(seam, edgeColor, showEdges);
+  } else if (shape === 'flower-hedge') {
+    populateBoxHedge3DGroup(group, obj);
   } else {
     // 'box' or 'wall'
     const box = addBox(group, w, h, d, 0, h / 2, 0, mainMat);
@@ -5532,11 +5563,52 @@ export const ROAD3D_PRESETS = {
     slabColor: '#c6dfb0',
     curbColor: '#78a238',
     gravelColor: '#eef3e8'
+  },
+  'garden-hedge-flowers': {
+    style: 'garden-hedge-flowers',
+    kind: 'fence',
+    isHedge: true,
+    name: 'Semak Bunga Taman (Jalur Bebas)',
+    pathMode: 'smooth',
+    widthMeters: 0.80,
+    heightMeters: 0.85,
+    curbWidthMeters: 0.40,
+    curbHeightMeters: 0.05,
+    slabLengthMeters: 0.56,
+    slabGapMeters: 0.06,
+    sideGutterMeters: 0,
+    elevationMeters: 0,
+    hasSlots: true,
+    passThrough: false,
+    slabColor: '#3a6b24',
+    curbColor: '#f43f5e',
+    gravelColor: '#3b281c'
+  },
+  'garden-hedge-green': {
+    style: 'garden-hedge-green',
+    kind: 'fence',
+    isHedge: true,
+    name: 'Pagar Semak Tanaman Hijau (Teh-Tehan)',
+    pathMode: 'smooth',
+    widthMeters: 0.82,
+    heightMeters: 0.86,
+    curbWidthMeters: 0.42,
+    curbHeightMeters: 0.05,
+    slabLengthMeters: 0.56,
+    slabGapMeters: 0.06,
+    sideGutterMeters: 0,
+    elevationMeters: 0,
+    hasSlots: false,
+    passThrough: false,
+    slabColor: '#3d7026',
+    curbColor: '#76a832',
+    gravelColor: '#3b281c'
   }
 };
 
 export function isFence3DStyle(roadOrStyle) {
   if (!roadOrStyle) return false;
+  if (isHedge3DStyle(roadOrStyle)) return true;
   if (typeof roadOrStyle === 'string') {
     const preset = ROAD3D_PRESETS[roadOrStyle];
     return Boolean(preset?.kind === 'fence' || /fence|pagar|tembok/i.test(roadOrStyle));
@@ -6287,6 +6359,16 @@ function _buildExtrudedRoadRibbonGeo(samples, offsetLeft, offsetRight, bottomY, 
  * Includes interactive vertex handles, segment midpoint '+' handles, and whole-road move handle when selected.
  */
 export function create3DRoadGroup(road, normToWorldFn, isSelected = false, { isPreview = false } = {}) {
+  if (isHedge3DStyle(road)) {
+    return create3DGardenHedgePathGroup(
+      road,
+      normToWorldFn,
+      sampleRoad3DPathWorld,
+      _interpolateRoadSampleAtDist,
+      isSelected,
+      { isPreview }
+    );
+  }
   if (isFence3DStyle(road)) {
     return _create3DSchoolFenceGroup(road, normToWorldFn, isSelected, { isPreview });
   }
