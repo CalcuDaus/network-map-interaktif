@@ -309,6 +309,8 @@ export class PacketTracerTopologyEngine {
     this.activePacketAnim = null;
     this._animFrameId = null;
     this._portPopupState = null;
+    this._touchPinchState = null;
+    this._suppressPointerUntil = 0;
 
     this.canvas = null;
     this.ctx = null;
@@ -439,6 +441,7 @@ export class PacketTracerTopologyEngine {
 
     this.canvas.addEventListener('pointerdown', (ev) => {
       if (!this.isActive) return;
+      if (ev.isPrimary === false || this._touchPinchState || Date.now() < this._suppressPointerUntil) return;
       this.closePortPopup();
       const pt = this._getLocalPointer(ev);
       const world = this.screenToWorld(pt.x, pt.y);
@@ -576,7 +579,8 @@ export class PacketTracerTopologyEngine {
           deviceId: hitDev.id,
           startWorld: { ...world },
           origPos: { ...curPos },
-          moved: false
+          moved: false,
+          startedAt: Date.now()
         };
         this._syncNodeQuickBar(hitDev);
       } else {
@@ -586,7 +590,8 @@ export class PacketTracerTopologyEngine {
         this.dragState = {
           kind: 'pan',
           startClient: { x: ev.clientX, y: ev.clientY },
-          origPan: { ...this.pan }
+          origPan: { ...this.pan },
+          startedAt: Date.now()
         };
       }
       this.syncCanvasCursor(Boolean(hitDev));
@@ -595,6 +600,8 @@ export class PacketTracerTopologyEngine {
 
     this.canvas.addEventListener('pointermove', (ev) => {
       if (!this.isActive) return;
+      if (this._touchPinchState || Date.now() < this._suppressPointerUntil) return;
+      if (this.dragState && ev.isPrimary === false) return;
       const pt = this._getLocalPointer(ev);
       const world = this.screenToWorld(pt.x, pt.y);
       this.pointerWorld = world;
@@ -653,6 +660,67 @@ export class PacketTracerTopologyEngine {
       const factor = ev.deltaY < 0 ? 1.12 : 0.89;
       this.zoomAtScreenPoint(factor, pt.x, pt.y);
     }, { passive: false });
+
+    // Two-finger touch pinch-to-zoom + simultaneous two-finger pan
+    const getCanvasTouchMetrics = (t1, t2) => {
+      const rect = this.canvas?.getBoundingClientRect?.() || { left: 0, top: 0 };
+      const dx = t2.clientX - t1.clientX;
+      const dy = t2.clientY - t1.clientY;
+      return {
+        dist: Math.max(1, Math.hypot(dx, dy)),
+        cx: (t1.clientX + t2.clientX) * 0.5 - rect.left,
+        cy: (t1.clientY + t2.clientY) * 0.5 - rect.top
+      };
+    };
+
+    this.canvas.addEventListener('touchstart', (ev) => {
+      if (!this.isActive) return;
+      if (ev.touches && ev.touches.length >= 2) {
+        ev.preventDefault();
+        if (
+          this.dragState?.kind === 'node'
+          && this.dragState.deviceId
+          && this.dragState.origPos
+          && (!this.dragState.startedAt || (Date.now() - this.dragState.startedAt) < 250)
+        ) {
+          this.deviceManager?.updateDeviceLogicalPosition?.(this.dragState.deviceId, this.dragState.origPos);
+        }
+        this.dragState = null;
+        this.closePortPopup();
+        const { dist, cx, cy } = getCanvasTouchMetrics(ev.touches[0], ev.touches[1]);
+        this._touchPinchState = {
+          lastDist: dist,
+          lastCx: cx,
+          lastCy: cy
+        };
+        this._suppressPointerUntil = Date.now() + 260;
+        this.syncCanvasCursor(false);
+      }
+    }, { passive: false });
+
+    this.canvas.addEventListener('touchmove', (ev) => {
+      if (!this.isActive) return;
+      if (!this._touchPinchState || !ev.touches || ev.touches.length < 2) return;
+      ev.preventDefault();
+      this.dragState = null;
+      const { dist, cx, cy } = getCanvasTouchMetrics(ev.touches[0], ev.touches[1]);
+      const factor = dist / Math.max(1, this._touchPinchState.lastDist);
+      this._applyTouchPinchStep(factor, this._touchPinchState.lastCx, this._touchPinchState.lastCy, cx, cy);
+      this._touchPinchState.lastDist = dist;
+      this._touchPinchState.lastCx = cx;
+      this._touchPinchState.lastCy = cy;
+    }, { passive: false });
+
+    const endTouchPinch = (ev) => {
+      if (!this._touchPinchState) return;
+      if (ev.touches && ev.touches.length >= 2) return;
+      this._touchPinchState = null;
+      this.dragState = null;
+      this._suppressPointerUntil = Date.now() + 220;
+      this.syncCanvasCursor(false);
+    };
+    this.canvas.addEventListener('touchend', endTouchPinch, { passive: true });
+    this.canvas.addEventListener('touchcancel', endTouchPinch, { passive: true });
 
     // HTML5 Drag & Drop directly from Left DevicePalette onto Topology Canvas
     this.container.addEventListener('dragover', (ev) => {
@@ -1065,8 +1133,8 @@ export class PacketTracerTopologyEngine {
   }
 
   screenToWorld(sx, sy) {
-    const w = this.canvas?.clientWidth || 800;
-    const h = this.canvas?.clientHeight || 600;
+    const w = this.canvas?.clientWidth || this.container?.clientWidth || 800;
+    const h = this.canvas?.clientHeight || this.container?.clientHeight || 600;
     return {
       x: (sx - w * 0.5 - this.pan.x) / this.zoom,
       y: (sy - h * 0.5 - this.pan.y) / this.zoom
@@ -1074,21 +1142,77 @@ export class PacketTracerTopologyEngine {
   }
 
   worldToScreen(wx, wy) {
-    const w = this.canvas?.clientWidth || 800;
-    const h = this.canvas?.clientHeight || 600;
+    const w = this.canvas?.clientWidth || this.container?.clientWidth || 800;
+    const h = this.canvas?.clientHeight || this.container?.clientHeight || 600;
     return {
       x: wx * this.zoom + w * 0.5 + this.pan.x,
       y: wy * this.zoom + h * 0.5 + this.pan.y
     };
   }
 
+  _emitViewportChanged() {
+    eventBus.emit('viewport:changed', {
+      scale: this.zoom,
+      x: this.pan.x,
+      y: this.pan.y,
+      source: 'topology'
+    });
+  }
+
+  _applyTouchPinchStep(factor, prevCx, prevCy, nextCx, nextCy) {
+    const safeFactor = Number.isFinite(factor) && factor > 0 ? factor : 1;
+    const before = this.screenToWorld(prevCx, prevCy);
+    this.zoom = Math.max(0.25, Math.min(3.0, this.zoom * safeFactor));
+    const w = this.canvas?.clientWidth || this.container?.clientWidth || 800;
+    const h = this.canvas?.clientHeight || this.container?.clientHeight || 600;
+    this.pan.x = nextCx - w * 0.5 - before.x * this.zoom;
+    this.pan.y = nextCy - h * 0.5 - before.y * this.zoom;
+    this._emitViewportChanged();
+    this.requestRender();
+  }
+
   zoomAtScreenPoint(factor, sx, sy) {
+    const safeFactor = Number.isFinite(factor) && factor > 0 ? factor : 1;
     const before = this.screenToWorld(sx, sy);
-    this.zoom = Math.max(0.28, Math.min(2.6, this.zoom * factor));
-    const w = this.canvas?.clientWidth || 800;
-    const h = this.canvas?.clientHeight || 600;
+    this.zoom = Math.max(0.25, Math.min(3.0, this.zoom * safeFactor));
+    const w = this.canvas?.clientWidth || this.container?.clientWidth || 800;
+    const h = this.canvas?.clientHeight || this.container?.clientHeight || 600;
     this.pan.x = sx - w * 0.5 - before.x * this.zoom;
     this.pan.y = sy - h * 0.5 - before.y * this.zoom;
+    this._emitViewportChanged();
+    this.requestRender();
+  }
+
+  zoomIn(factor = 1.2) {
+    const w = this.canvas?.clientWidth || this.container?.clientWidth || 800;
+    const h = this.canvas?.clientHeight || this.container?.clientHeight || 600;
+    this.zoomAtScreenPoint(factor, w * 0.5, h * 0.5);
+  }
+
+  zoomOut(factor = 1 / 1.2) {
+    const w = this.canvas?.clientWidth || this.container?.clientWidth || 800;
+    const h = this.canvas?.clientHeight || this.container?.clientHeight || 600;
+    this.zoomAtScreenPoint(factor, w * 0.5, h * 0.5);
+  }
+
+  resetView() {
+    const devices = this.deviceManager?.getAllDevices?.() || [];
+    this.zoom = 1.0;
+    if (devices.length === 0) {
+      this.pan = { x: 0, y: 0 };
+    } else {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      devices.forEach((d) => {
+        const p = this.getDeviceCanvasPos(d);
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      });
+      this.pan.x = -((minX + maxX) * 0.5) * this.zoom;
+      this.pan.y = -((minY + maxY) * 0.5) * this.zoom;
+    }
+    this._emitViewportChanged();
     this.requestRender();
   }
 
@@ -1097,6 +1221,7 @@ export class PacketTracerTopologyEngine {
     if (devices.length === 0) {
       this.pan = { x: 0, y: 0 };
       this.zoom = 1.0;
+      this._emitViewportChanged();
       this.requestRender();
       return;
     }
@@ -1117,6 +1242,7 @@ export class PacketTracerTopologyEngine {
     const cy = (minY + maxY) * 0.5;
     this.pan.x = -cx * this.zoom;
     this.pan.y = -cy * this.zoom;
+    this._emitViewportChanged();
     this.requestRender();
   }
 
@@ -1163,6 +1289,9 @@ export class PacketTracerTopologyEngine {
 
   deactivate() {
     this.isActive = false;
+    this.dragState = null;
+    this._touchPinchState = null;
+    this._suppressPointerUntil = 0;
     this.pendingCableSource = null;
     this.pendingPduSourceId = null;
     this.closePortPopup();

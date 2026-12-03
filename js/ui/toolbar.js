@@ -14,9 +14,14 @@ export class Toolbar {
    */
   constructor(mapEngine) {
     this.mapEngine = mapEngine;
+    this.packetTracerCanvas = null;
     this.initElements();
     this.bindEvents();
     this.bindStateListeners();
+  }
+
+  setPacketTracerCanvas(ptCanvas) {
+    this.packetTracerCanvas = ptCanvas || null;
   }
 
   initElements() {
@@ -67,24 +72,38 @@ export class Toolbar {
 
   bindEvents() {
     const interactions = this.mapEngine.interactions;
+    const isTopologyActive = () =>
+      stateManager.getViewMode?.() === 'topology' && Boolean(this.packetTracerCanvas);
 
     // Zoom In
-    const handleZoomIn = () => interactions.zoomIn();
+    const handleZoomIn = () => {
+      if (isTopologyActive()) this.packetTracerCanvas.zoomIn?.();
+      else interactions.zoomIn();
+    };
     this.btnZoomIn?.addEventListener('click', handleZoomIn);
     this.hudZoomIn?.addEventListener('click', handleZoomIn);
 
     // Zoom Out
-    const handleZoomOut = () => interactions.zoomOut();
+    const handleZoomOut = () => {
+      if (isTopologyActive()) this.packetTracerCanvas.zoomOut?.();
+      else interactions.zoomOut();
+    };
     this.btnZoomOut?.addEventListener('click', handleZoomOut);
     this.hudZoomOut?.addEventListener('click', handleZoomOut);
 
     // Fit to Screen
-    const handleFit = () => interactions.fitToScreen(30);
+    const handleFit = () => {
+      if (isTopologyActive()) this.packetTracerCanvas.fitToScreen?.();
+      else interactions.fitToScreen(30);
+    };
     this.btnFitScreen?.addEventListener('click', handleFit);
     this.hudFitScreen?.addEventListener('click', handleFit);
 
     // Reset 100%
-    const handleReset = () => interactions.resetView();
+    const handleReset = () => {
+      if (isTopologyActive()) this.packetTracerCanvas.resetView?.();
+      else interactions.resetView();
+    };
     this.btnResetView?.addEventListener('click', handleReset);
     this.hudResetView?.addEventListener('click', handleReset);
     this.hudCompass?.addEventListener('click', handleReset);

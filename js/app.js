@@ -346,6 +346,7 @@ class NetMapApp {
       devicePalette: this.devicePalette,
       getJobsheetEngine: () => this.jobsheetEngine
     });
+    this.toolbar?.setPacketTracerCanvas?.(this.packetTracerCanvas);
     this.setup3DControls();
     this.packetTracerPanel = new PacketTracerPanel({
       simulator: this.networkSimulator,
@@ -967,8 +968,9 @@ class NetMapApp {
 
       konvaContainer?.classList.toggle('hidden', !is2d);
       if (konvaContainer) konvaContainer.style.display = is2d ? '' : 'none';
-      hud2dZoom?.classList.toggle('hidden', !is2d);
-      if (hud2dZoom) hud2dZoom.style.display = is2d ? '' : 'none';
+      const showZoomHud = is2d || isTopology;
+      hud2dZoom?.classList.toggle('hidden', !showZoomHud);
+      if (hud2dZoom) hud2dZoom.style.display = showZoomHud ? '' : 'none';
       hudCompass?.classList.toggle('hidden', !is2d);
       if (hudCompass) hudCompass.style.display = is2d ? '' : 'none';
 
@@ -1017,6 +1019,11 @@ class NetMapApp {
                 this.mapEngine.interactions?.fitToScreen?.(30);
               } else {
                 this.mapEngine.stage.batchDraw();
+                eventBus.emit('viewport:changed', {
+                  scale: this.mapEngine.stage.scaleX(),
+                  x: this.mapEngine.stage.x(),
+                  y: this.mapEngine.stage.y()
+                });
               }
             }
           });
