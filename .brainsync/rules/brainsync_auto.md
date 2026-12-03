@@ -24,23 +24,17 @@
 
 Content summary (55
 
-## Active: `.`
+## Active: `.git`
 
-- **what-changed in index.html — confirmed 3x**
-- **decision in index.html**
-- **gotcha in state-manager.js**
-- **trade-off in index.html**
-- **what-changed in index.html**
+- **convention in .gitignore**
+- **convention in .gitignore**
 
 ## Project Standards
 
 - what-changed in index.html — confirmed 3x
-- 🟢 Edited index.html (5 changes, 15min) — confirmed 3x
-- 🟢 Edited docker-compose.yml (73 changes, 8min) — confirmed 3x
-- convention in .gitignore
-- convention in .gitignore
 - Fixed null crash in Math — offloads heavy computation off the main thread — confirmed 6x
 - Fixed null crash in Emerald — hardens HTTP security headers — confirmed 4x
+- convention in .gitignore
 - convention in .gitignore
 
 ## Recent Decisions
