@@ -893,22 +893,30 @@ export class Map3DEngine {
         }
       }
 
-      const hasUltraEnv = Boolean(this.graphicsQuality === 'ultra' && this._ultraEnvRig?.root?.visible);
-      let ultraEnvTick = false;
-      if (hasUltraEnv) {
-        this._ultraEnvRig.updateFrame(dt, now * 0.001);
-        if (now - (this._lastUltraEnvTick || 0) >= 85) {
-          this._lastUltraEnvTick = now;
-          ultraEnvTick = true;
-        }
-      }
-
-      const hasActivity = Boolean(
+      const isInteractiveFrame = Boolean(
         hadCamAnim
         || cameraMoved
         || controlsMoved
         || avatarMoved
         || doorMoved
+      );
+
+      const hasUltraEnv = Boolean(this.graphicsQuality === 'ultra' && this._ultraEnvRig?.root?.visible);
+      let ultraEnvTick = false;
+      if (hasUltraEnv) {
+        if (isInteractiveFrame) {
+          this._ultraEnvRig.updateFrame(dt, now * 0.001);
+          this._lastUltraEnvTick = now;
+        } else if (now - (this._lastUltraEnvTick || 0) >= 250) {
+          const idleDt = Math.min(0.3, Math.max(0.016, (now - (this._lastUltraEnvTick || now)) / 1000));
+          this._lastUltraEnvTick = now;
+          this._ultraEnvRig.updateFrame(idleDt, now * 0.001);
+          ultraEnvTick = true;
+        }
+      }
+
+      const hasActivity = Boolean(
+        isInteractiveFrame
         || hasPackets
         || this.activeCablePull
         || this.remoteAvatarMap.size > 0
@@ -927,6 +935,10 @@ export class Map3DEngine {
         this._dirtyFramesRemaining -= 1;
       }
 
+      if (isInteractiveFrame) {
+        this.updateDynamicResolutionScaling?.(dt);
+      }
+
       if (cameraMoved || avatarMoved || this._dirtyFramesRemaining > 10) {
         this.updateBuildingSignboardsFrame?.();
         this.updateSceneLOD?.(false);
@@ -943,8 +955,8 @@ export class Map3DEngine {
     if (!this.scene) return;
     if (this.graphicsQuality === 'ultra' && this._ultraEnvRig?.root?.visible) {
       const isNight = this.isUltraNightActive?.();
-      this.scene.background = new THREE.Color(isNight ? 0x071022 : 0x9fd0f8);
-      this.scene.fog = new THREE.FogExp2(isNight ? 0x0a152b : 0xd5eafc, isNight ? 0.00072 : 0.00054);
+      this.scene.background = new THREE.Color(isNight ? 0x071022 : 0x7fb4e5);
+      this.scene.fog = new THREE.FogExp2(isNight ? 0x0a152b : 0xb6d3eb, isNight ? 0.00072 : 0.00050);
       this.syncBuildingSignboards?.();
       this.markSceneDirty?.(8);
       return;
@@ -6833,6 +6845,7 @@ export class Map3DEngine {
       this.syncAvatarControlsUI();
       this.syncMobileRobloxControlsVisibility?.();
       this.configureControlsForAvatarMode(false);
+      this._configureCampusShadowFrustum?.();
       if (typeof document !== 'undefined') {
         const hudEl = document.getElementById('hud-3d-avatar-bar');
         if (hudEl) {
@@ -6929,6 +6942,7 @@ export class Map3DEngine {
     }
 
     this.configureControlsForAvatarMode(true);
+    this._configureCampusShadowFrustum?.();
     this.syncElevationGuides?.();
     this.syncTransformGizmo?.();
     this.renderRoad3dHudBar?.();
@@ -7060,56 +7074,66 @@ export class Map3DEngine {
     }
 
     const maxAimDist = Math.max(14, (Number(this.objectCarryReachMeters) || 6.5) * 2.4);
+    const prevFar = this.raycaster.far;
+    this.raycaster.far = maxAimDist;
     let bestHit = null;
 
-    if (!this.workspaceGhostDevices && this.devicesGroup?.visible && this.devicesGroup.children?.length > 0) {
-      const devHits = (!this.isBuildingEditWorkspace?.() && this.devicesGroup?.visible)
-        ? this._filterVisibleRayHits(this.raycaster.intersectObjects(this.devicesGroup.children, true))
-        : [];
-      for (const h of devHits) {
-        if (!Number.isFinite(h.distance) || h.distance > maxAimDist) break;
-        const devId = this.findDeviceIdFromObject?.(h.object);
-        if (!devId || carriedIds.has(devId)) continue;
-        const dev = this.deviceManager?.getDeviceById?.(devId);
-        if (!dev || dev.layerVisible === false || dev.layerLocked === true) continue;
-        bestHit = {
-          kind: 'device',
-          id: dev.id,
-          name: dev.name || 'Perangkat',
-          obj: dev,
-          dev,
-          distance: h.distance,
-          source: 'aim'
-        };
-        break;
-      }
-    }
-
-    if (!this.roomsLocked && this.objects3dGroup?.visible && this.objects3dGroup.children?.length > 0) {
-      const objHits = this._filterVisibleRayHits(this.raycaster.intersectObjects(this.objects3dGroup.children, true));
-      for (const h of objHits) {
-        if (!Number.isFinite(h.distance) || h.distance > maxAimDist) break;
-        if (bestHit && h.distance >= bestHit.distance) break;
-        let curr = h.object;
-        let objId = null;
-        while (curr && !objId) {
-          if (curr.userData?.object3dId) objId = curr.userData.object3dId;
-          curr = curr.parent;
+    try {
+      if (!this.workspaceGhostDevices && this.devicesGroup?.visible && this.devicesGroup.children?.length > 0) {
+        const devHits = (!this.isBuildingEditWorkspace?.() && this.devicesGroup?.visible)
+          ? (this.raycastSceneWithBvh
+              ? this.raycastSceneWithBvh(this.raycaster, 'device')
+              : this._filterVisibleRayHits(this.raycaster.intersectObjects(this.devicesGroup.children, true)))
+          : [];
+        for (const h of devHits) {
+          if (!Number.isFinite(h.distance) || h.distance > maxAimDist) break;
+          const devId = this.findDeviceIdFromObject?.(h.object);
+          if (!devId || carriedIds.has(devId)) continue;
+          const dev = this.deviceManager?.getDeviceById?.(devId);
+          if (!dev || dev.layerVisible === false || dev.layerLocked === true) continue;
+          bestHit = {
+            kind: 'device',
+            id: dev.id,
+            name: dev.name || 'Perangkat',
+            obj: dev,
+            dev,
+            distance: h.distance,
+            source: 'aim'
+          };
+          break;
         }
-        if (!objId || carriedIds.has(objId) || this.isObject3dLocked?.(objId)) continue;
-        const obj = stateManager?.getObject3dById?.(objId);
-        if (!obj || obj.visible === false || obj.locked === true) continue;
-        bestHit = {
-          kind: 'object3d',
-          id: obj.id,
-          name: obj.name || 'Objek 3D',
-          obj,
-          dev: null,
-          distance: h.distance,
-          source: 'aim'
-        };
-        break;
       }
+
+      if (!this.roomsLocked && this.objects3dGroup?.visible && this.objects3dGroup.children?.length > 0) {
+        const objHits = this.raycastSceneWithBvh
+          ? this.raycastSceneWithBvh(this.raycaster, 'object3d')
+          : this._filterVisibleRayHits(this.raycaster.intersectObjects(this.objects3dGroup.children, true));
+        for (const h of objHits) {
+          if (!Number.isFinite(h.distance) || h.distance > maxAimDist) break;
+          if (bestHit && h.distance >= bestHit.distance) break;
+          let curr = h.object;
+          let objId = null;
+          while (curr && !objId) {
+            if (curr.userData?.object3dId) objId = curr.userData.object3dId;
+            curr = curr.parent;
+          }
+          if (!objId || carriedIds.has(objId) || this.isObject3dLocked?.(objId)) continue;
+          const obj = stateManager?.getObject3dById?.(objId);
+          if (!obj || obj.visible === false || obj.locked === true) continue;
+          bestHit = {
+            kind: 'object3d',
+            id: obj.id,
+            name: obj.name || 'Objek 3D',
+            obj,
+            dev: null,
+            distance: h.distance,
+            source: 'aim'
+          };
+          break;
+        }
+      }
+    } finally {
+      this.raycaster.far = prevFar;
     }
 
     return bestHit;
@@ -8527,7 +8551,13 @@ export class Map3DEngine {
       this.avatarState.isRunning = false;
     }
 
-    const resolved = this.resolveAvatarCollisionStep
+    const needsCollisionStep = Boolean(
+      hasMoveInput
+      || !candGrounded
+      || Math.abs(candVy) > 1e-4
+      || Math.abs(candY - prevY) > 1e-5
+    );
+    const resolved = (needsCollisionStep && this.resolveAvatarCollisionStep)
       ? this.resolveAvatarCollisionStep(candX, candY, candZ, { prevX, prevY, prevZ, vy: candVy })
       : { x: candX, y: candY, z: candZ, vy: candVy, isGrounded: candGrounded, collided: false };
 
@@ -8544,7 +8574,7 @@ export class Map3DEngine {
     this.avatarState.vx = dx / safeDt;
     this.avatarState.vz = dz / safeDt;
 
-    if (this.avatarGroup) {
+    if (this.avatarGroup && (dx !== 0 || dy !== 0 || dz !== 0 || hasMoveInput || prevMoving || this.avatarPerspective === 'fpp')) {
       this.avatarGroup.position.set(this.avatarState.x, this.avatarState.y, this.avatarState.z);
       if (this.avatarPerspective === 'fpp') {
         this.avatarState.yaw = Number(this.avatarState.camYaw) || 0;
@@ -8554,7 +8584,7 @@ export class Map3DEngine {
       animateRobloxAvatarRig(this.avatarGroup, this.avatarState, dt);
     }
 
-    if (this.carriedObjects?.length > 0) {
+    if (this.carriedObjects?.length > 0 && (dx !== 0 || dy !== 0 || dz !== 0 || hasMoveInput || this.avatarPerspective === 'fpp')) {
       this.updateCarriedObjectsTransform?.();
     }
 
@@ -8562,8 +8592,31 @@ export class Map3DEngine {
       this.syncAvatarCameraFromAngles();
     }
 
-    this.findNearestDeviceToAvatar();
-    this.updateAvatarProximityHud();
+    if (dx !== 0 || dz !== 0) {
+      this._configureCampusShadowFrustum?.();
+    }
+
+    // Throttle proximity HUD + BVH crosshair aim to ~8 Hz and only when pose/aim changed
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const camYawNow = Number(this.avatarState.camYaw) || 0;
+    const camPitchNow = Number(this.avatarState.camPitch) || 0;
+    const poseKeyChanged = !this._lastAvatarHudPose
+      || Math.abs(this._lastAvatarHudPose.x - this.avatarState.x) > 0.04
+      || Math.abs(this._lastAvatarHudPose.z - this.avatarState.z) > 0.04
+      || Math.abs(this._lastAvatarHudPose.yaw - camYawNow) > 0.012
+      || Math.abs(this._lastAvatarHudPose.pitch - camPitchNow) > 0.012;
+
+    if (poseKeyChanged && nowMs - (this._lastAvatarHudAt || 0) >= 120) {
+      this._lastAvatarHudAt = nowMs;
+      this._lastAvatarHudPose = {
+        x: this.avatarState.x,
+        z: this.avatarState.z,
+        yaw: camYawNow,
+        pitch: camPitchNow
+      };
+      this.findNearestDeviceToAvatar();
+      this.updateAvatarProximityHud();
+    }
     const stateTransition = (prevMoving !== Boolean(this.avatarState.isMoving))
       || (prevGrounded !== (this.avatarState.isGrounded !== false));
     this.publishLocalPresence?.(stateTransition);

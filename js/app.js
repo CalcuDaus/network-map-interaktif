@@ -578,6 +578,26 @@ class NetMapApp {
         descEl.textContent = profileDesc;
       }
 
+      // Live WebGL GPU hardware readout + Windows Hybrid Graphics (iGPU vs RTX) hint
+      const gpuBox = document.getElementById('hud-3d-gpu-status');
+      const gpuNameEl = document.getElementById('hud-3d-gpu-name');
+      const gpuTierEl = document.getElementById('hud-3d-gpu-tier');
+      const gpuTipEl = document.getElementById('hud-3d-gpu-tip');
+      const gpuInfo = this.map3DEngine?.getActiveGpuRendererInfo?.();
+      if (gpuBox && gpuInfo?.rawRenderer) {
+        gpuBox.hidden = false;
+        if (gpuNameEl) gpuNameEl.textContent = `GPU: ${gpuInfo.displayName}`;
+        if (gpuTierEl) {
+          gpuTierEl.textContent = gpuInfo.isDedicatedGpu ? 'Diskrit' : (gpuInfo.isIntegratedGpu ? 'iGPU' : 'Aktif');
+          gpuTierEl.classList.toggle('is-dgpu', Boolean(gpuInfo.isDedicatedGpu));
+          gpuTierEl.classList.toggle('is-igpu', Boolean(gpuInfo.isIntegratedGpu));
+        }
+        if (gpuTipEl) {
+          const isMobile = isMobileTouchDevice();
+          gpuTipEl.hidden = !(gpuInfo.isIntegratedGpu && !isMobile);
+        }
+      }
+
       // Ultra-only Day / Night selector state
       const timeSection = document.getElementById('hud-3d-ultra-time-section');
       const timeTag = document.getElementById('hud-3d-ultra-time-tag');
@@ -638,6 +658,9 @@ class NetMapApp {
         this.map3DEngine.setUltraTimeOfDay?.(targetTime);
         syncQuickQualityUi('ultra', targetTime);
       });
+    });
+    document.getElementById('btn-3d-pop-display')?.addEventListener('click', () => {
+      syncQuickQualityUi();
     });
     eventBus.on('map3d:quality-changed', (payload) => syncQuickQualityUi(payload?.quality));
     eventBus.on('map3d:time-of-day-changed', (payload) => syncQuickQualityUi(payload?.quality, payload?.timeOfDay));

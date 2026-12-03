@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="css/main.css?v=20261123-buildiso-v36">
   <link rel="stylesheet" href="css/layout.css?v=20261203-mob-nav-scroll">
   <link rel="stylesheet" href="css/components.css?v=20261203-custom-confirm">
-  <link rel="stylesheet" href="css/map.css?v=20261203-ultra-env">
+  <link rel="stylesheet" href="css/map.css?v=20261203-ultra-perf">
   <link rel="stylesheet" href="css/topology.css?v=20261203-topo-zoom">
 
   <!-- Vendor Libraries (Offline-First with CDN fallback) -->
@@ -946,6 +946,15 @@
                   title="Ultra Tinggi (Rata Kanan): Shadow 4096px, tekstur PBR detail, perbukitan, awan, matahari &amp; mode malam"><span class="hud-3d-q-dot" aria-hidden="true"></span><span>Ultra</span></button>
               </div>
               <div id="hud-3d-quality-desc" class="hud-3d-quality-desc">Seimbang: bayangan 1024px, DPR 1.5x, tekstur 4x</div>
+              <div id="hud-3d-gpu-status" class="hud-3d-gpu-status" hidden>
+                <div class="hud-3d-gpu-row">
+                  <span id="hud-3d-gpu-name" class="hud-3d-gpu-name">GPU: WebGL</span>
+                  <span id="hud-3d-gpu-tier" class="hud-3d-gpu-tier">Aktif</span>
+                </div>
+                <div id="hud-3d-gpu-tip" class="hud-3d-gpu-tip" hidden>
+                  Chrome sedang memakai GPU terintegrasi (iGPU). Untuk memakai NVIDIA RTX: buka Windows Settings &gt; Display &gt; Graphics &gt; Google Chrome &gt; High Performance.
+                </div>
+              </div>
               <div id="hud-3d-ultra-time-section" class="hud-3d-ultra-time-section is-locked">
                 <div class="hud-3d-pop-title-row">
                   <span class="hud-3d-pop-title" style="margin:0;">Suasana Langit</span>
@@ -1399,7 +1408,7 @@
   <div id="mobile-dropdown-backdrop" class="mobile-dropdown-backdrop" aria-hidden="true"></div>
 
   <!-- Application Bootstrap (Bundled for file:// and http:// compatibility) -->
-  <script src="js/bundle.js?v=20261203-ultra-env"></script>
+  <script src="js/bundle.js?v=20261203-ultra-perf"></script>
 </body>
 
 </html>

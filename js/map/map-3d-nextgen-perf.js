@@ -225,7 +225,7 @@ export class DynamicResolutionScaler {
     this.upscaleThresholdMs = upscaleThresholdMs;
     this.cooldownFrames = cooldownFrames;
     this._cooldown = 0;
-    this.steps = [0.75, 1.0, 1.25, 1.5];
+    this.steps = [0.75, 0.85, 0.95, 1.0, 1.15, 1.25, 1.35, 1.5, 1.65];
   }
 
   reset(initialRatio = 1.25) {
@@ -315,8 +315,8 @@ export function attachMap3DNextGenPerf(Map3DEngine) {
     const maxDpr = this.graphicsQuality === 'lite'
       ? 1.0
       : (this.graphicsQuality === 'ultra'
-        ? Math.min(dprNow, 3.0)
-        : (this.graphicsQuality === 'high' ? Math.min(dprNow, 2.0) : Math.min(dprNow, 1.5)));
+        ? Math.min(dprNow, 1.65)
+        : (this.graphicsQuality === 'high' ? Math.min(dprNow, 1.5) : Math.min(dprNow, 1.5)));
     if (!this.drsController) {
       this.drsController = new DynamicResolutionScaler({
         windowSize: 60,
@@ -676,11 +676,6 @@ export function attachMap3DNextGenPerf(Map3DEngine) {
    */
   proto.updateDynamicResolutionScaling = function updateDynamicResolutionScaling(dtSeconds = 0.016) {
     this.initNextGenPerfPipeline();
-    if (this.graphicsQuality === 'ultra') {
-      const fixedDpr = this.drsController.maxPixelRatio;
-      if (this.renderPerfStats) this.renderPerfStats.activePixelRatio = fixedDpr;
-      return { changed: false, pixelRatio: fixedDpr, rollingFrameTimeMs: dtSeconds * 1000, rollingFps: 60 };
-    }
     const frameTimeMs = Math.max(1.0, Number(dtSeconds) * 1000);
     const res = this.drsController.recordFrame(frameTimeMs);
     if (res.changed && this.renderer?.setPixelRatio) {

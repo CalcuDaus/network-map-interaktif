@@ -1687,7 +1687,10 @@ export function loadCustomGlbModel(url, targetSize = 1.2) {
       const cachedIdbBuffer = await loadGlbArrayBufferFromIdb(cacheKey);
       if (cachedIdbBuffer) {
         try {
-          return await parseGlbArrayBuffer(cachedIdbBuffer);
+          const parsed = await parseGlbArrayBuffer(cachedIdbBuffer);
+          // Free duplicate raw ArrayBuffer from JS heap once parsed into glbCache (persists in IndexedDB)
+          glbIdbMemoryCache.delete(resolveGlbIdbStorageKey(cacheKey));
+          return parsed;
         } catch {
           glbIdbMemoryCache.delete(resolveGlbIdbStorageKey(cacheKey));
         }
@@ -1699,7 +1702,9 @@ export function loadCustomGlbModel(url, targetSize = 1.2) {
         try {
           const buf = base64ToArrayBuffer(immediateB64);
           await cacheGlbArrayBufferInIdb(cacheKey, buf);
-          return await parseGlbArrayBuffer(buf);
+          const parsed = await parseGlbArrayBuffer(buf);
+          glbIdbMemoryCache.delete(resolveGlbIdbStorageKey(cacheKey));
+          return parsed;
         } catch (err) {
           console.warn('[Map3DModels] Embedded GLB parse failed, falling back to fetch:', err);
         }
@@ -1712,7 +1717,9 @@ export function loadCustomGlbModel(url, targetSize = 1.2) {
         if (loadedB64) {
           const buf = base64ToArrayBuffer(loadedB64);
           await cacheGlbArrayBufferInIdb(cacheKey, buf);
-          return await parseGlbArrayBuffer(buf);
+          const parsed = await parseGlbArrayBuffer(buf);
+          glbIdbMemoryCache.delete(resolveGlbIdbStorageKey(cacheKey));
+          return parsed;
         }
       }
 

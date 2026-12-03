@@ -3309,6 +3309,73 @@ body.is-mobile-touch .hud-3d-popover-panel.is-floating .hud-3d-select {
   padding: 5px 7px;
 }
 
+.hud-3d-gpu-status {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-tertiary);
+}
+
+.hud-3d-gpu-status[hidden],
+.hud-3d-gpu-tip[hidden] {
+  display: none !important;
+}
+
+.hud-3d-gpu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.hud-3d-gpu-name {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud-3d-gpu-tier {
+  font-size: 8.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.18);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.hud-3d-gpu-tier.is-dgpu {
+  background: rgba(16, 185, 129, 0.16);
+  color: #059669;
+}
+
+.hud-3d-gpu-tier.is-igpu {
+  background: rgba(245, 158, 11, 0.18);
+  color: #b45309;
+}
+
+[data-theme="dark"] .hud-3d-gpu-tier.is-dgpu {
+  color: #34d399;
+}
+
+[data-theme="dark"] .hud-3d-gpu-tier.is-igpu {
+  color: #fbbf24;
+}
+
+.hud-3d-gpu-tip {
+  font-size: 9px;
+  line-height: 1.32;
+  color: var(--text-muted);
+  border-top: 1px dashed var(--border-color);
+  padding-top: 3px;
+}
+
 .hud-3d-ultra-time-section {
   display: flex;
   flex-direction: column;
