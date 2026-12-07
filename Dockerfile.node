@@ -1,39 +1,49 @@
 # ========================================================
-# NetMap - Production Dockerfile (Node.js 20 Alpine)
-# Menjalankan server.js + MySQL2 & Asset Frontend Lengkap
+# NetMap - Production Dockerfile (Multi-Stage Alpine + Node.js)
+# Ultra-ringan: tanpa npm/yarn/corepack, tanpa source JS mentah,
+# tanpa bundle base64 offline file:// (HTTP/HTTPS direct GLB).
 # ========================================================
-FROM node:20-alpine
+FROM node:20-alpine AS deps
+
+WORKDIR /app
+
+COPY package*.json ./
+RUN npm ci --omit=dev --no-audit --no-fund \
+  && npm cache clean --force \
+  && find /app/node_modules -type f \( -name "*.md" -o -name "*.ts" -o -name "*.map" -o -name "LICENSE*" -o -name "CHANGELOG*" \) -delete
+
+FROM alpine:3.20 AS runtime
 
 LABEL maintainer="NetMap Development Team"
 LABEL description="Interactive Network Map Application (Node.js + MySQL runtime)"
 
+# Pasang hanya runtime Node.js 20 LTS (tanpa npm/yarn/corepack -> hemat ~75MB)
+RUN apk add --no-cache nodejs \
+  && mkdir -p /app/data /app/js
+
 WORKDIR /app
 
-# Salin manifest dependencies dan pasang production dependencies (termasuk mysql2)
-COPY package*.json ./
-RUN npm ci --omit=dev --no-audit --no-fund \
-  && npm cache clean --force \
-  && node -e "require('mysql2/promise')" \
-  && mkdir -p /app/data
+# Salin production dependencies (mysql2) dari stage builder
+COPY --from=deps /app/node_modules ./node_modules
 
-# Salin seluruh file proyek yang dibutuhkan di production
-COPY index.html manifest.json sw.js server.js ./
+# Salin hanya file runtime yang benar-benar digunakan di production
+COPY package.json index.html manifest.json sw.js server.js ./
 COPY sql/ ./sql/
 COPY css/ ./css/
-COPY js/ ./js/
+COPY js/bundle.js ./js/bundle.js
 COPY assets/ ./assets/
 
-# Port server.js bawaan adalah 3000
+# Verifikasi runtime Node.js, mysql2, dan native fetch saat build
+RUN node -v \
+  && node -e "require('mysql2/promise'); if (typeof fetch !== 'function') process.exit(1);"
+
 EXPOSE 3000
 
 ENV HOST=0.0.0.0
 ENV PORT=3000
 ENV NODE_ENV=production
 
-# Healthcheck otomatis untuk monitoring status kontainer di aaPanel Docker
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
-# Jalankan server
 CMD ["node", "server.js"]
-

@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import {
   setFoliageQualityMode,
   getFoliageQualityMode,
@@ -17,6 +18,7 @@ import {
 export { setFoliageQualityMode, getFoliageQualityMode, isHedge3DStyle };
 
 const gltfLoader = new GLTFLoader();
+gltfLoader.setMeshoptDecoder(MeshoptDecoder);
 const glbCache = new Map(); // url -> Promise<THREE.Group>
 const glbCollisionCache = new Map(); // url -> CollisionProfile
 const OFFLINE_GLB_BUNDLE_URL = 'assets/vendor/glb-offline-bundle.js';
