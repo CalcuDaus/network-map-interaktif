@@ -137,11 +137,15 @@ export class CableManager {
     const updatedDetails = updates.details
       ? { ...existing.details, ...updates.details }
       : existing.details;
+    const updatedTopologyStyle = updates.topologyStyle
+      ? { ...(existing.topologyStyle || {}), ...updates.topologyStyle }
+      : existing.topologyStyle;
 
     const updatedCable = {
       ...existing,
       ...updates,
       details: updatedDetails,
+      ...(updatedTopologyStyle !== undefined ? { topologyStyle: updatedTopologyStyle } : {}),
       updatedAt: new Date().toISOString()
     };
 

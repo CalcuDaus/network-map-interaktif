@@ -139,6 +139,7 @@ export class ProjectStorage {
     eventBus.on('room3d:changed', handleMutation);
     eventBus.on('object3d:changed', handleMutation);
     eventBus.on('road3d:changed', handleMutation);
+    eventBus.on('topology:diagram-changed', handleMutation);
   }
 
   /**
@@ -167,6 +168,7 @@ export class ProjectStorage {
       rooms3d: state.project.rooms3d || [],
       objects3d: state.project.objects3d || [],
       roads3d: state.project.roads3d || [],
+      topologyDiagram: JSON.parse(JSON.stringify(stateManager.getTopologyDiagram())),
       customTemplates: (typeof localStorage !== 'undefined' ? JSON.parse(localStorage.getItem('netmap_custom_templates') || '[]') : []),
       updatedAt: new Date().toISOString()
     };
@@ -183,6 +185,7 @@ export class ProjectStorage {
       this.cableManager?.deselectConnection?.();
       stateManager.deselectObject3d?.();
       stateManager.deselectRoad3d?.();
+      stateManager.deselectTopologyAnnotations?.();
 
       const currentDevs = this.deviceManager.getAllDevices();
       currentDevs.forEach((d) => this.deviceManager.deleteDevice(d.id));
@@ -194,6 +197,7 @@ export class ProjectStorage {
       stateManager.setRooms3d([]);
       stateManager.setObjects3d([]);
       stateManager.setRoads3d([]);
+      stateManager.setTopologyDiagram(null);
 
       this.hasPendingSave = false;
       const idleStatus = !this.authManager || !this.authManager.isAuthenticated()
@@ -506,6 +510,7 @@ export class ProjectStorage {
       stateManager.setRooms3d(Array.isArray(projectData.rooms3d) ? projectData.rooms3d : []);
       stateManager.setObjects3d(Array.isArray(projectData.objects3d) ? projectData.objects3d : []);
       stateManager.setRoads3d(Array.isArray(projectData.roads3d) ? projectData.roads3d : []);
+      stateManager.setTopologyDiagram(projectData.topologyDiagram || null);
 
       // Load devices
       if (Array.isArray(projectData.devices)) {
@@ -585,7 +590,10 @@ export class ProjectStorage {
       id: `sandbox_${safeId}`,
       name: `${baseMaster.name || 'SMKN 1 Beringin'} (${label})`,
       devices: keepDevices ? (baseMaster.devices || []) : [],
-      connections: keepDevices ? (baseMaster.connections || []) : []
+      connections: keepDevices ? (baseMaster.connections || []) : [],
+      topologyDiagram: keepDevices
+        ? (baseMaster.topologyDiagram || null)
+        : { canvas: baseMaster.topologyDiagram?.canvas || {}, annotations: [] }
     };
 
     this._sandboxId = safeId;

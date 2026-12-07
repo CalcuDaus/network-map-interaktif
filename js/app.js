@@ -162,7 +162,8 @@ class NetMapApp {
     const propertiesContainer = document.getElementById('properties-panel-container');
     if (propertiesContainer) {
       this.propertiesPanel = new PropertiesPanel(propertiesContainer, this.deviceManager, {
-        getMap3DEngine: () => this.map3DEngine
+        getMap3DEngine: () => this.map3DEngine,
+        getPacketTracerCanvas: () => this.packetTracerCanvas
       });
       this.connectionPanel = new ConnectionPanel(propertiesContainer, this.cableManager, this.deviceManager);
       this.roomDocPanel = new RoomDocumentationPanel({
@@ -1496,7 +1497,7 @@ class NetMapApp {
         }
       }
 
-      // Arrow key nudging for selected device(s) (or selected 3D object/room) in both 2D and 3D mode (including Mode Teknisi)
+      // Arrow key nudging for selected device(s) (or selected 3D object/room / topology elements)
       if (
         ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) &&
         !e.ctrlKey && !e.metaKey &&
@@ -1504,6 +1505,93 @@ class NetMapApp {
       ) {
         e.preventDefault();
         return;
+      }
+
+      // Interactive Topology Canvas shortcuts when Mode Topologi is active
+      if (stateManager.getViewMode() === 'topology' && this.packetTracerCanvas) {
+        const lower = e.key.toLowerCase();
+        if (e.key === '+' || e.key === '=') {
+          e.preventDefault();
+          this.packetTracerCanvas.zoomIn();
+          return;
+        }
+        if (e.key === '-' || e.key === '_') {
+          e.preventDefault();
+          this.packetTracerCanvas.zoomOut();
+          return;
+        }
+        if (e.key === '0') {
+          e.preventDefault();
+          this.packetTracerCanvas.fitToScreen();
+          return;
+        }
+        if (e.key === '1') {
+          e.preventDefault();
+          this.packetTracerCanvas.resetView();
+          return;
+        }
+        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (lower === 's') {
+            e.preventDefault();
+            this.packetTracerCanvas.setTool('select');
+            return;
+          }
+          if (lower === 'm') {
+            e.preventDefault();
+            this.packetTracerCanvas.setTool('marquee');
+            return;
+          }
+          if (lower === 'a') {
+            e.preventDefault();
+            this.packetTracerCanvas.setTool('auto-connect');
+            return;
+          }
+          if (lower === 'c') {
+            e.preventDefault();
+            this.packetTracerCanvas.setTool('manual-cable');
+            return;
+          }
+          if (lower === 'p') {
+            e.preventDefault();
+            this.packetTracerCanvas.setTool('simple-pdu');
+            return;
+          }
+          if (lower === 't') {
+            e.preventDefault();
+            this.packetTracerCanvas.startPlaceElement('text');
+            return;
+          }
+          if (lower === 'z') {
+            e.preventDefault();
+            this.packetTracerCanvas.startPlaceElement('zone-vlan');
+            return;
+          }
+          if (lower === 'n') {
+            e.preventDefault();
+            this.packetTracerCanvas.startPlaceElement('note');
+            return;
+          }
+        }
+        if (e.key === 'Delete' || e.key === 'Backspace') {
+          if (this.deleteCurrentSelection()) {
+            e.preventDefault();
+          }
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          this.packetTracerCanvas.closePopover();
+          this.packetTracerCanvas.closePortPopup();
+          this.packetTracerCanvas.closeInlineEditor(false);
+          if (this.packetTracerCanvas.activeTool !== 'select') {
+            this.packetTracerCanvas.setTool('select');
+          } else {
+            this.deviceManager.deselectDevice();
+            this.cableManager.deselectConnection();
+            stateManager.deselectTopologyAnnotations?.();
+          }
+          return;
+        }
       }
 
       // SketchUp-style 3D Navigation Shortcuts when 3D Map is active
@@ -1878,6 +1966,13 @@ class NetMapApp {
     const key = e?.key;
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(key)) return false;
 
+    if (stateManager.getViewMode() === 'topology' && this.packetTracerCanvas) {
+      const pxStep = e.shiftKey ? 24 : (e.altKey ? 1 : 8);
+      const dxPx = key === 'ArrowLeft' ? -pxStep : (key === 'ArrowRight' ? pxStep : 0);
+      const dyPx = key === 'ArrowUp' ? -pxStep : (key === 'ArrowDown' ? pxStep : 0);
+      return this.packetTracerCanvas.nudgeTopologySelection(dxPx, dyPx);
+    }
+
     const step = e.shiftKey ? 0.015 : (e.altKey ? 0.001 : 0.004);
     let dx = 0;
     let dy = 0;
@@ -1998,6 +2093,31 @@ class NetMapApp {
   }
 
   deleteCurrentSelection() {
+    if (stateManager.getViewMode() === 'topology') {
+      const selAnnoIds = stateManager.getSelectedTopologyAnnotationIds?.() || [];
+      const selDevIds = this.deviceManager?.getSelectedDeviceIds?.() || [];
+      if (selAnnoIds.length > 0 && selDevIds.length === 0) {
+        stateManager.deleteTopologyAnnotations?.(selAnnoIds);
+        return true;
+      }
+      if (selAnnoIds.length > 0 && selDevIds.length > 0) {
+        const devCount = selDevIds.length;
+        const annoCount = selAnnoIds.length;
+        showConfirmDialog({
+          title: 'Hapus Pilihan Topologi',
+          message: `Hapus ${devCount} perangkat dan ${annoCount} elemen anotasi terpilih?`,
+          tip: 'Tindakan ini dapat dibatalkan sewaktu-waktu dengan menekan Ctrl + Z (Undo).',
+          confirmText: 'Hapus',
+          danger: true
+        }).then((ok) => {
+          if (!ok) return;
+          stateManager.deleteTopologyAnnotations?.(selAnnoIds);
+          this.deviceManager.deleteSelectedDevices();
+        });
+        return true;
+      }
+    }
+
     const selectedIds = this.deviceManager?.getSelectedDeviceIds?.() || [];
     if (selectedIds.length > 1) {
       const count = selectedIds.length;

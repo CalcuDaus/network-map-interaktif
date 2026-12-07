@@ -12,6 +12,11 @@ import { getDefaultObject3dPassThrough, ROAD3D_PRESETS, isFence3DStyle, isHedge3
 import { NETWORK_ICON_DEFS, getDeviceIconSvg, getDefaultIconForType } from '../devices/device-icon-factory.js';
 import { metersToPixels, calculateCoverageArea, formatCoverageArea } from '../devices/wireless-coverage.js';
 import { showConfirmDialog, showAlertDialog } from './confirm-modal.js';
+import {
+  TOPOLOGY_SWATCH_COLORS,
+  createTopologyAnnotation,
+  getAnnotationBounds
+} from '../topology/topology-annotations.js';
 
 export class PropertiesPanel {
   /**
@@ -22,10 +27,333 @@ export class PropertiesPanel {
     this.container = container;
     this.deviceManager = deviceManager;
     this.getMap3DEngine = options?.getMap3DEngine || null;
+    this.getPacketTracerCanvas = options?.getPacketTracerCanvas || null;
     this.currentDevice = null;
+    this.currentAnnotationId = null;
 
     this.renderEmpty();
     this.bindEvents();
+  }
+
+  /**
+   * Render comprehensive Visual Paradigm-style Inspector for a selected Topology Annotation (Label, Zone, Note, Callout, Shape).
+   * @param {Object} anno
+   */
+  renderTopologyAnnotationForm(anno) {
+    if (!anno || !this.container) return;
+    if (stateManager.getWorkspaceMode?.() === 'build') return;
+    this.currentDevice = null;
+    this.currentAnnotationId = anno.id;
+    this._lastRenderedSig = null;
+
+    const isMobileTouch = typeof document !== 'undefined' && document.body?.classList?.contains?.('is-mobile-touch');
+    if (!stateManager.getState().ui.rightSidebarOpen && !isMobileTouch) {
+      stateManager.toggleSidebar('right', true);
+    }
+
+    const selAnnoIds = stateManager.getSelectedTopologyAnnotationIds?.() || [anno.id];
+    const selDevIds = this.deviceManager?.getSelectedDeviceIds?.() || [];
+    const totalSelected = selAnnoIds.length + selDevIds.length;
+    const b = getAnnotationBounds(anno);
+    const kindLabels = {
+      text: 'Label Teks Topologi',
+      zone: 'Zona / Container VLAN',
+      note: 'Sticky Note Topologi',
+      callout: 'Callout Berpanah',
+      shape: 'Bentuk Diagram'
+    };
+    const dashKey = !Array.isArray(anno.strokeDash) || anno.strokeDash.length === 0
+      ? 'solid'
+      : (anno.strokeDash[0] <= 3 ? 'dotted' : 'dashed');
+
+    const variantOptions = anno.kind === 'zone'
+      ? [
+          ['header-box', 'Header Strip'],
+          ['rounded', 'Rounded Box'],
+          ['dashed', 'Dashed Box'],
+          ['cloud', 'Cloud / WAN'],
+          ['pill', 'Pill Frame']
+        ]
+      : anno.kind === 'shape'
+        ? [
+            ['rounded', 'Kotak'],
+            ['pill', 'Kapsul'],
+            ['ellipse', 'Elips']
+          ]
+        : [
+            ['plain', 'Polos'],
+            ['rounded', 'Kotak'],
+            ['pill', 'Pill Badge']
+          ];
+
+    this.container.innerHTML = `
+      <div class="prop-o3d-card" id="prop-topo-anno-panel" data-topo-anno-id="${escapeHtml(anno.id)}">
+        <div class="roomdoc-header" style="margin-bottom: 4px;">
+          <div class="roomdoc-title-wrap">
+            <div class="roomdoc-eyebrow">${kindLabels[anno.kind] || 'Anotasi Topologi'}</div>
+            <h3 class="roomdoc-title">
+              ${escapeHtml((anno.text || 'Tanpa Teks').split('\n')[0].slice(0, 28))}
+              ${anno.locked ? `<span class="roomdoc-lock-badge">${uiIcon('lock', 10)} Terkunci</span>` : ''}
+            </h3>
+            <div class="roomdoc-dims">
+              ${Math.round(b.width)} &times; ${Math.round(b.height)} px &bull; Z-Order ${Number(anno.zIndex) || 0}
+            </div>
+          </div>
+          <button type="button" id="btn-topo-anno-close" class="btn btn-icon btn-sm" title="Batalkan Pilihan">
+            ${uiIcon('x', 14)}
+          </button>
+        </div>
+
+        ${totalSelected >= 2 ? `
+        <div class="roomdoc-collision-card">
+          <div class="roomdoc-section-title" style="margin:0 0 6px;">
+            ${uiIcon('align-center', 12)} <span>Ratakan &amp; Sebar (${totalSelected} Objek)</span>
+          </div>
+          <div class="topo-inspector-chips">
+            <button type="button" class="topo-inspector-chip" data-insp-align="left">Kiri</button>
+            <button type="button" class="topo-inspector-chip" data-insp-align="center-x">Tengah H</button>
+            <button type="button" class="topo-inspector-chip" data-insp-align="right">Kanan</button>
+            <button type="button" class="topo-inspector-chip" data-insp-align="top">Atas</button>
+            <button type="button" class="topo-inspector-chip" data-insp-align="center-y">Tengah V</button>
+            <button type="button" class="topo-inspector-chip" data-insp-align="bottom">Bawah</button>
+            ${totalSelected >= 3 ? `
+              <button type="button" class="topo-inspector-chip" data-insp-align="dist-x">Sebar H</button>
+              <button type="button" class="topo-inspector-chip" data-insp-align="dist-y">Sebar V</button>
+            ` : ''}
+          </div>
+        </div>
+        ` : ''}
+
+        <div class="roomdoc-collision-card">
+          <div class="roomdoc-section-title" style="margin:0 0 6px;">
+            ${uiIcon('type', 12)} <span>Teks &amp; Keterangan</span>
+          </div>
+          <label class="prop-o3d-field">
+            <span>Teks Utama</span>
+            <textarea id="prop-topo-text" rows="${anno.kind === 'note' ? 3 : 2}" style="background:var(--bg-tertiary);border:1px solid var(--border-color);border-radius:6px;color:var(--text-primary);font-size:12px;padding:6px 8px;resize:vertical;">${escapeHtml(anno.text || '')}</textarea>
+          </label>
+          <label class="prop-o3d-field">
+            <span>Subteks / Subnet (Opsional)</span>
+            <input type="text" id="prop-topo-subtext" value="${escapeHtml(anno.subtext || '')}" placeholder="Mis. 192.168.10.0/24 • VLAN 10">
+          </label>
+
+          <div class="roomdoc-grid-2">
+            <label class="prop-o3d-field">
+              <span>Ukuran Font (${Number(anno.fontSize) || 13}px)</span>
+              <input type="range" id="prop-topo-fontsize" min="9" max="36" step="1" value="${Number(anno.fontSize) || 13}">
+            </label>
+            <label class="prop-o3d-field">
+              <span>Perataan &amp; Gaya</span>
+              <div class="topo-inspector-chips">
+                <button type="button" class="topo-inspector-chip ${anno.fontWeight === '700' ? 'active' : ''}" id="prop-topo-bold" title="Bold">B</button>
+                <button type="button" class="topo-inspector-chip ${anno.fontStyle === 'italic' ? 'active' : ''}" id="prop-topo-italic" title="Italic"><em>I</em></button>
+                <button type="button" class="topo-inspector-chip ${(anno.textAlign || 'left') === 'left' ? 'active' : ''}" data-topo-align="left">${uiIcon('align-left', 11)}</button>
+                <button type="button" class="topo-inspector-chip ${anno.textAlign === 'center' ? 'active' : ''}" data-topo-align="center">${uiIcon('align-center', 11)}</button>
+                <button type="button" class="topo-inspector-chip ${anno.textAlign === 'right' ? 'active' : ''}" data-topo-align="right">${uiIcon('align-right', 11)}</button>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="roomdoc-collision-card">
+          <div class="roomdoc-section-title" style="margin:0 0 6px;">
+            ${uiIcon('palette', 12)} <span>Gaya Visual &amp; Warna</span>
+          </div>
+          ${anno.kind !== 'note' ? `
+          <div class="prop-o3d-field">
+            <span>Varian Bentuk</span>
+            <div class="topo-inspector-chips">
+              ${variantOptions.map(([val, lbl]) => `
+                <button type="button" class="topo-inspector-chip ${anno.shapeVariant === val ? 'active' : ''}" data-topo-variant="${val}">${lbl}</button>
+              `).join('')}
+            </div>
+          </div>
+          ` : ''}
+
+          <div class="prop-o3d-field">
+            <span>Palet Warna Cepat</span>
+            <div class="topo-inspector-swatch-row">
+              ${TOPOLOGY_SWATCH_COLORS.map((hex) => `
+                <button type="button" class="pt-qsb-swatch ${anno.strokeColor === hex ? 'active' : ''}" data-topo-swatch="${hex}" style="background:${hex};" title="${hex}"></button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="roomdoc-grid-2">
+            <label class="prop-o3d-field">
+              <span>Warna Latar (Fill)</span>
+              <input type="color" id="prop-topo-fill" value="${escapeHtml(anno.fillColor || '#2563eb')}">
+            </label>
+            <label class="prop-o3d-field">
+              <span>Warna Garis (Border)</span>
+              <input type="color" id="prop-topo-stroke" value="${escapeHtml(anno.strokeColor || '#2563eb')}">
+            </label>
+          </div>
+
+          <label class="prop-o3d-field">
+            <span>Opasitas Latar (<span id="prop-topo-opacity-val">${Math.round((Number(anno.fillOpacity) || 0) * 100)}%</span>)</span>
+            <input type="range" id="prop-topo-opacity" min="0" max="1" step="0.02" value="${Number(anno.fillOpacity) ?? 0.1}">
+          </label>
+
+          <div class="roomdoc-grid-2">
+            <label class="prop-o3d-field">
+              <span>Tebal Garis (${Number(anno.strokeWidth) || 0}px)</span>
+              <input type="range" id="prop-topo-strokew" min="0" max="6" step="0.2" value="${Number(anno.strokeWidth) ?? 1.6}">
+            </label>
+            <label class="prop-o3d-field">
+              <span>Pola Garis</span>
+              <select id="prop-topo-dash">
+                <option value="solid" ${dashKey === 'solid' ? 'selected' : ''}>Garis Penuh (Solid)</option>
+                <option value="dashed" ${dashKey === 'dashed' ? 'selected' : ''}>Putus-putus (Dashed)</option>
+                <option value="dotted" ${dashKey === 'dotted' ? 'selected' : ''}>Titik-titik (Dotted)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="roomdoc-grid-2">
+            <label class="prop-o3d-field">
+              <span>Warna Teks</span>
+              <input type="color" id="prop-topo-textcolor" value="${escapeHtml(anno.textColor || '#0f172a')}">
+            </label>
+            <div class="prop-o3d-field" style="justify-content:flex-end;">
+              <button type="button" id="btn-topo-textcolor-auto" class="btn btn-secondary btn-sm">Ikut Tema / Aksen</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="roomdoc-collision-card">
+          <div class="roomdoc-section-title" style="margin:0 0 6px;">
+            ${uiIcon('ruler', 12)} <span>Geometri &amp; Susunan</span>
+          </div>
+          <div class="roomdoc-grid-2">
+            <label class="prop-o3d-field"><span>Posisi X</span><input type="number" id="prop-topo-x" value="${Math.round(b.x)}"></label>
+            <label class="prop-o3d-field"><span>Posisi Y</span><input type="number" id="prop-topo-y" value="${Math.round(b.y)}"></label>
+            <label class="prop-o3d-field"><span>Lebar (px)</span><input type="number" id="prop-topo-w" min="48" value="${Math.round(b.width)}"></label>
+            <label class="prop-o3d-field"><span>Tinggi (px)</span><input type="number" id="prop-topo-h" min="26" value="${Math.round(b.height)}"></label>
+          </div>
+          <label class="prop-o3d-field">
+            <span>Rotasi (${Math.round(Number(anno.rotation) || 0)} deg)</span>
+            <input type="range" id="prop-topo-rot" min="-45" max="45" step="1" value="${Math.round(Number(anno.rotation) || 0)}">
+          </label>
+          <label class="roomdoc-collision-toggle" style="margin-top:4px;">
+            <input type="checkbox" id="prop-topo-locked" ${anno.locked ? 'checked' : ''}>
+            <div>
+              <strong>Kunci Posisi &amp; Ukuran</strong>
+              <div class="roomdoc-collision-hint">Mencegah elemen tergeser tidak sengaja saat merapikan perangkat.</div>
+            </div>
+          </label>
+        </div>
+
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+          <button type="button" id="btn-topo-front" class="btn btn-secondary btn-sm" style="flex:1;">${uiIcon('bring-to-front', 12)} Depan</button>
+          <button type="button" id="btn-topo-back" class="btn btn-secondary btn-sm" style="flex:1;">${uiIcon('send-to-back', 12)} Belakang</button>
+          <button type="button" id="btn-topo-dup" class="btn btn-secondary btn-sm" style="flex:1;">${uiIcon('copy', 12)} Duplikat</button>
+          <button type="button" id="btn-topo-del" class="btn btn-danger btn-sm" style="flex:1;">${uiIcon('trash-2', 12)} Hapus</button>
+        </div>
+      </div>
+    `;
+
+    const root = this.container.querySelector('#prop-topo-anno-panel');
+    if (!root) return;
+    const patch = (updates) => stateManager.updateTopologyAnnotation?.(anno.id, updates);
+
+    root.querySelector('#btn-topo-anno-close')?.addEventListener('click', () => {
+      stateManager.deselectTopologyAnnotations?.();
+    });
+    root.querySelectorAll('[data-insp-align]')?.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.getPacketTracerCanvas?.()?.applySelectionLayoutAction?.(btn.getAttribute('data-insp-align'));
+      });
+    });
+    root.querySelector('#prop-topo-text')?.addEventListener('input', (e) => patch({ text: e.target.value }));
+    root.querySelector('#prop-topo-subtext')?.addEventListener('input', (e) => patch({ subtext: e.target.value }));
+    root.querySelector('#prop-topo-fontsize')?.addEventListener('input', (e) => {
+      patch({ fontSize: Number(e.target.value) || 13 });
+    });
+    root.querySelector('#prop-topo-bold')?.addEventListener('click', () => {
+      const cur = stateManager.getTopologyAnnotationById?.(anno.id);
+      if (cur) {
+        patch({ fontWeight: cur.fontWeight === '700' ? '400' : '700' });
+        this.renderTopologyAnnotationForm(stateManager.getTopologyAnnotationById(anno.id));
+      }
+    });
+    root.querySelector('#prop-topo-italic')?.addEventListener('click', () => {
+      const cur = stateManager.getTopologyAnnotationById?.(anno.id);
+      if (cur) {
+        patch({ fontStyle: cur.fontStyle === 'italic' ? 'normal' : 'italic' });
+        this.renderTopologyAnnotationForm(stateManager.getTopologyAnnotationById(anno.id));
+      }
+    });
+    root.querySelectorAll('[data-topo-align]')?.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        patch({ textAlign: btn.getAttribute('data-topo-align') });
+        this.renderTopologyAnnotationForm(stateManager.getTopologyAnnotationById(anno.id));
+      });
+    });
+    root.querySelectorAll('[data-topo-variant]')?.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const v = btn.getAttribute('data-topo-variant');
+        const extra = v === 'dashed' ? { strokeDash: [8, 5] } : (v === 'header-box' ? { strokeDash: [6, 4] } : {});
+        patch({ shapeVariant: v, ...extra });
+        this.renderTopologyAnnotationForm(stateManager.getTopologyAnnotationById(anno.id));
+      });
+    });
+    root.querySelectorAll('[data-topo-swatch]')?.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hex = btn.getAttribute('data-topo-swatch');
+        const upd = anno.kind === 'text'
+          ? { textColor: hex, strokeColor: hex, fillColor: hex }
+          : (anno.kind === 'note'
+              ? { fillColor: hex, strokeColor: hex, textColor: '#ffffff' }
+              : { fillColor: hex, strokeColor: hex });
+        patch(upd);
+        this.renderTopologyAnnotationForm(stateManager.getTopologyAnnotationById(anno.id));
+      });
+    });
+    root.querySelector('#prop-topo-fill')?.addEventListener('input', (e) => patch({ fillColor: e.target.value }));
+    root.querySelector('#prop-topo-stroke')?.addEventListener('input', (e) => patch({ strokeColor: e.target.value }));
+    root.querySelector('#prop-topo-opacity')?.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      const lbl = root.querySelector('#prop-topo-opacity-val');
+      if (lbl) lbl.textContent = `${Math.round(val * 100)}%`;
+      patch({ fillOpacity: val });
+    });
+    root.querySelector('#prop-topo-strokew')?.addEventListener('input', (e) => patch({ strokeWidth: Number(e.target.value) }));
+    root.querySelector('#prop-topo-dash')?.addEventListener('change', (e) => {
+      const v = e.target.value;
+      const strokeDash = v === 'dashed' ? [8, 5] : (v === 'dotted' ? [2.5, 4] : []);
+      patch({ strokeDash });
+    });
+    root.querySelector('#prop-topo-textcolor')?.addEventListener('input', (e) => patch({ textColor: e.target.value }));
+    root.querySelector('#btn-topo-textcolor-auto')?.addEventListener('click', () => patch({ textColor: '' }));
+    root.querySelector('#prop-topo-x')?.addEventListener('change', (e) => patch({ x: Math.round(Number(e.target.value) || 0) }));
+    root.querySelector('#prop-topo-y')?.addEventListener('change', (e) => patch({ y: Math.round(Number(e.target.value) || 0) }));
+    root.querySelector('#prop-topo-w')?.addEventListener('change', (e) => patch({ width: Math.max(48, Math.round(Number(e.target.value) || 120)) }));
+    root.querySelector('#prop-topo-h')?.addEventListener('change', (e) => patch({ height: Math.max(26, Math.round(Number(e.target.value) || 36)) }));
+    root.querySelector('#prop-topo-rot')?.addEventListener('input', (e) => patch({ rotation: Number(e.target.value) || 0 }));
+    root.querySelector('#prop-topo-locked')?.addEventListener('change', (e) => {
+      patch({ locked: Boolean(e.target.checked) });
+      this.renderTopologyAnnotationForm(stateManager.getTopologyAnnotationById(anno.id));
+    });
+    root.querySelector('#btn-topo-front')?.addEventListener('click', () => stateManager.reorderTopologyAnnotation?.(anno.id, 'front'));
+    root.querySelector('#btn-topo-back')?.addEventListener('click', () => stateManager.reorderTopologyAnnotation?.(anno.id, 'back'));
+    root.querySelector('#btn-topo-dup')?.addEventListener('click', () => {
+      const cur = stateManager.getTopologyAnnotationById?.(anno.id);
+      if (!cur) return;
+      const clone = createTopologyAnnotation(cur.presetKey || cur.kind, {
+        ...cur,
+        id: undefined,
+        x: (Number(cur.x) || 0) + 28,
+        y: (Number(cur.y) || 0) + 28,
+        locked: false
+      });
+      stateManager.addTopologyAnnotation?.(clone, { select: true });
+    });
+    root.querySelector('#btn-topo-del')?.addEventListener('click', () => {
+      stateManager.deleteTopologyAnnotation?.(anno.id);
+    });
+
+    if (window.lucide) window.lucide.createIcons();
   }
 
   renderEmpty() {
@@ -1077,6 +1405,57 @@ export class PropertiesPanel {
           </div>
         </div>
 
+        <!-- Section: Gaya Visual Node di Mode Topologi -->
+        <div class="panel-section">
+          <span class="section-label">Gaya Visual Topologi</span>
+          <div class="info-card" style="display: flex; flex-direction: column; gap: 9px;">
+            <div style="display: flex; flex-direction: column; gap: 4px;">
+              <label style="font-size: 11px; color: var(--text-muted);">Bentuk Kartu Node</label>
+              <div class="topo-inspector-chips">
+                <button type="button" class="topo-inspector-chip ${(device.topologyStyle?.shape || 'card') === 'card' ? 'active' : ''}" data-node-topo-shape="card">Kartu</button>
+                <button type="button" class="topo-inspector-chip ${device.topologyStyle?.shape === 'circle' ? 'active' : ''}" data-node-topo-shape="circle">Lingkaran</button>
+                <button type="button" class="topo-inspector-chip ${device.topologyStyle?.shape === 'frameless' ? 'active' : ''}" data-node-topo-shape="frameless">Ikon Polos</button>
+              </div>
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 4px;">
+              <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-muted);">
+                <span>Skala Node</span>
+                <span id="prop-node-topo-scale-val" style="font-family:var(--font-mono);font-weight:700;">${Number(device.topologyStyle?.scale || 1).toFixed(2)}x</span>
+              </div>
+              <input type="range" id="prop-node-topo-scale" min="0.75" max="1.5" step="0.05" value="${Number(device.topologyStyle?.scale || 1)}" style="width:100%;accent-color:var(--accent-blue);">
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 4px;">
+              <label style="font-size: 11px; color: var(--text-muted);">Posisi Label Nama</label>
+              <div class="topo-inspector-chips">
+                <button type="button" class="topo-inspector-chip ${(device.topologyStyle?.labelPosition || 'bottom') === 'bottom' ? 'active' : ''}" data-node-topo-lpos="bottom">Bawah</button>
+                <button type="button" class="topo-inspector-chip ${device.topologyStyle?.labelPosition === 'top' ? 'active' : ''}" data-node-topo-lpos="top">Atas</button>
+                <button type="button" class="topo-inspector-chip ${device.topologyStyle?.labelPosition === 'right' ? 'active' : ''}" data-node-topo-lpos="right">Kanan</button>
+              </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+              <label style="display:flex;flex-direction:column;gap:3px;font-size:10.5px;color:var(--text-muted);">
+                <span>Warna Bingkai</span>
+                <input type="color" id="prop-node-topo-border" value="${device.topologyStyle?.borderColor || '#2a5367'}" style="width:100%;height:26px;border:1px solid var(--border-color);border-radius:4px;cursor:pointer;">
+              </label>
+              <label style="display:flex;flex-direction:column;gap:3px;font-size:10.5px;color:var(--text-muted);">
+                <span>Warna Kartu</span>
+                <input type="color" id="prop-node-topo-bg" value="${device.topologyStyle?.bgColor || '#f5f9fa'}" style="width:100%;height:26px;border:1px solid var(--border-color);border-radius:4px;cursor:pointer;">
+              </label>
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 4px;">
+              <label style="font-size: 11px; color: var(--text-muted);">Tag Badge Kustom (Opsional)</label>
+              <div style="display:flex;gap:6px;">
+                <input type="text" id="prop-node-topo-tag" value="${this.escapeHtml(device.topologyStyle?.customTag || '')}" placeholder="Mis. CORE-1, DHCP, DMZ..." style="flex:1;background:var(--bg-tertiary);border:1px solid var(--border-color);border-radius:4px;color:var(--text-primary);font-size:11.5px;padding:4px 7px;">
+                <button type="button" id="btn-node-topo-reset" class="btn btn-secondary btn-sm" title="Kembalikan Gaya Topologi ke Default">Reset</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- Section: Identitas & Inventaris Sekolah -->
         <div class="panel-section">
           <span class="section-label">Identitas, Spesifikasi &amp; Inventaris</span>
@@ -1259,6 +1638,39 @@ export class PropertiesPanel {
     // Close button
     document.getElementById('btn-prop-close')?.addEventListener('click', () => {
       this.deviceManager.deselectDevice();
+    });
+
+    // Topology Node Visual Customization (Mode Topologi)
+    const patchNodeTopo = (stylePatch, rerender = false) => {
+      const updated = this.deviceManager.updateDevice(devId, { topologyStyle: stylePatch });
+      if (updated) {
+        this.currentDevice = updated;
+        if (rerender) this.renderDeviceForm(updated);
+      }
+    };
+    this.container.querySelectorAll('[data-node-topo-shape]')?.forEach((btn) => {
+      btn.addEventListener('click', () => patchNodeTopo({ shape: btn.getAttribute('data-node-topo-shape') }, true));
+    });
+    this.container.querySelectorAll('[data-node-topo-lpos]')?.forEach((btn) => {
+      btn.addEventListener('click', () => patchNodeTopo({ labelPosition: btn.getAttribute('data-node-topo-lpos') }, true));
+    });
+    document.getElementById('prop-node-topo-scale')?.addEventListener('input', (e) => {
+      const val = Number(e.target.value) || 1;
+      const lbl = document.getElementById('prop-node-topo-scale-val');
+      if (lbl) lbl.textContent = `${val.toFixed(2)}x`;
+      patchNodeTopo({ scale: val }, false);
+    });
+    document.getElementById('prop-node-topo-border')?.addEventListener('input', (e) => patchNodeTopo({ borderColor: e.target.value }, false));
+    document.getElementById('prop-node-topo-bg')?.addEventListener('input', (e) => patchNodeTopo({ bgColor: e.target.value }, false));
+    document.getElementById('prop-node-topo-tag')?.addEventListener('input', (e) => patchNodeTopo({ customTag: e.target.value.trim() }, false));
+    document.getElementById('btn-node-topo-reset')?.addEventListener('click', () => {
+      const updated = this.deviceManager.updateDevice(devId, {
+        topologyStyle: { shape: 'card', scale: 1, bgColor: '', borderColor: '', labelPosition: 'bottom', customTag: '', showFields: {} }
+      });
+      if (updated) {
+        this.currentDevice = updated;
+        this.renderDeviceForm(updated);
+      }
     });
 
     // Multi-Select Banner Actions
@@ -1986,9 +2398,52 @@ export class PropertiesPanel {
     eventBus.on('device:deselected', () => {
       this._lastRenderedSig = null;
       this.currentDevice = null;
+      const selAnnos = stateManager.getSelectedTopologyAnnotationIds?.() || [];
+      if (selAnnos.length > 0) {
+        const primary = stateManager.getPrimarySelectedTopologyAnnotation?.();
+        if (primary) {
+          this.renderTopologyAnnotationForm(primary);
+          return;
+        }
+      }
       if (!stateManager.getInspectedRoom3dId?.()) {
         this.renderEmpty();
       }
+    });
+
+    eventBus.on('topology:annotation-selection-changed', ({ selectedIds = [], primary = null } = {}) => {
+      if (stateManager.getWorkspaceMode?.() === 'build') return;
+      if (selectedIds.length > 0 && primary) {
+        this.renderTopologyAnnotationForm(primary);
+        return;
+      }
+      this.currentAnnotationId = null;
+      if (!this.deviceManager?.selectedDeviceId && !stateManager.getInspectedRoom3dId?.()) {
+        if (this.container?.querySelector?.('#prop-topo-anno-panel')) {
+          this.renderEmpty();
+        }
+      }
+    });
+
+    eventBus.on('topology:diagram-changed', () => {
+      const panel = this.container?.querySelector?.('#prop-topo-anno-panel');
+      if (!panel || !this.currentAnnotationId) return;
+      const anno = stateManager.getTopologyAnnotationById?.(this.currentAnnotationId);
+      if (!anno) {
+        this.currentAnnotationId = null;
+        this.renderEmpty();
+        return;
+      }
+      const b = getAnnotationBounds(anno);
+      [
+        ['prop-topo-x', Math.round(b.x)],
+        ['prop-topo-y', Math.round(b.y)],
+        ['prop-topo-w', Math.round(b.width)],
+        ['prop-topo-h', Math.round(b.height)]
+      ].forEach(([id, val]) => {
+        const el = panel.querySelector(`#${id}`);
+        if (el && document.activeElement !== el) el.value = val;
+      });
     });
 
     eventBus.on('device:deleted', ({ deviceId }) => {

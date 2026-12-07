@@ -149,15 +149,40 @@ export class JsonImporterExporter {
       return { isValid: false, project: null, errors };
     }
 
+    const sanitizeTopologyDiagram = (rawDiagram) => {
+      if (!rawDiagram || typeof rawDiagram !== 'object') return undefined;
+      const srcCanvas = rawDiagram.canvas && typeof rawDiagram.canvas === 'object' ? rawDiagram.canvas : {};
+      const cleanCanvas = {
+        ...srcCanvas,
+        titleText: typeof srcCanvas.titleText === 'string' ? sanitize(srcCanvas.titleText) : undefined,
+        subtitleText: typeof srcCanvas.subtitleText === 'string' ? sanitize(srcCanvas.subtitleText) : undefined
+      };
+      const cleanAnnotations = Array.isArray(rawDiagram.annotations)
+        ? rawDiagram.annotations
+            .filter((a) => a && typeof a === 'object' && a.id)
+            .map((a) => ({
+              ...a,
+              id: sanitize(String(a.id)),
+              text: typeof a.text === 'string' ? sanitize(a.text) : '',
+              subtext: typeof a.subtext === 'string' ? sanitize(a.subtext) : ''
+            }))
+        : [];
+      return { canvas: cleanCanvas, annotations: cleanAnnotations };
+    };
+
     const cleanProject = {
       version: data.version || '1.0',
       id: sanitize(data.id),
       name: sanitize(data.name),
       map: data.map || { image: 'assets/maps/campus-map.jpg', naturalWidth: 1024, naturalHeight: 1024 },
       layers: data.layers || {},
+      scaleWidthMeters: typeof data.scaleWidthMeters === 'number' ? data.scaleWidthMeters : undefined,
       devices: sanitizedDevices,
       connections: sanitizedConnections,
       rooms3d: Array.isArray(data.rooms3d) ? data.rooms3d : [],
+      objects3d: Array.isArray(data.objects3d) ? data.objects3d : [],
+      roads3d: Array.isArray(data.roads3d) ? data.roads3d : [],
+      topologyDiagram: sanitizeTopologyDiagram(data.topologyDiagram),
       updatedAt: new Date().toISOString()
     };
 

@@ -157,6 +157,64 @@ export class ConnectionPanel {
           </div>
         </div>
 
+        <!-- Section: Gaya Konektor di Mode Topologi -->
+        <div class="panel-section">
+          <span class="section-label">Gaya Konektor Topologi</span>
+          <div class="info-card" style="display: flex; flex-direction: column; gap: 9px;">
+            <div style="display: flex; flex-direction: column; gap: 4px;">
+              <label style="font-size: 11px; color: var(--text-muted);">Label Tengah Kabel (Opsional)</label>
+              <input type="text" id="prop-cable-topo-label" value="${this.escapeHtml(cable.topologyStyle?.label || '')}" placeholder="Mis. Trunk VLAN 10,20 • 10Gbps"
+                     style="background: var(--bg-tertiary); border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-primary); font-size: 11.5px; padding: 5px 8px;">
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 4px;">
+              <label style="font-size: 11px; color: var(--text-muted);">Gaya Routing Jalur</label>
+              <div class="topo-inspector-chips">
+                <button type="button" class="topo-inspector-chip ${(!cable.topologyStyle?.routing || cable.topologyStyle.routing === 'auto') ? 'active' : ''}" data-cab-topo-route="auto">Ikut Kanvas</button>
+                <button type="button" class="topo-inspector-chip ${cable.topologyStyle?.routing === 'straight' ? 'active' : ''}" data-cab-topo-route="straight">Lurus</button>
+                <button type="button" class="topo-inspector-chip ${cable.topologyStyle?.routing === 'orthogonal' ? 'active' : ''}" data-cab-topo-route="orthogonal">Siku 90 deg</button>
+                <button type="button" class="topo-inspector-chip ${cable.topologyStyle?.routing === 'curved' ? 'active' : ''}" data-cab-topo-route="curved">Lengkung</button>
+              </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+              <div style="display: flex; flex-direction: column; gap: 3px;">
+                <label style="font-size: 10.5px; color: var(--text-muted);">Pola Garis</label>
+                <select id="prop-cable-topo-dash" style="background: var(--bg-tertiary); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 4px; font-size: 11px; padding: 4px 6px;">
+                  <option value="" ${!cable.topologyStyle?.dashStyle ? 'selected' : ''}>Standar Media</option>
+                  <option value="solid" ${cable.topologyStyle?.dashStyle === 'solid' ? 'selected' : ''}>Garis Penuh</option>
+                  <option value="dashed" ${cable.topologyStyle?.dashStyle === 'dashed' ? 'selected' : ''}>Putus-putus</option>
+                  <option value="dotted" ${cable.topologyStyle?.dashStyle === 'dotted' ? 'selected' : ''}>Titik-titik</option>
+                  <option value="dash-dot" ${cable.topologyStyle?.dashStyle === 'dash-dot' ? 'selected' : ''}>Dash-Dot</option>
+                </select>
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 3px;">
+                <label style="font-size: 10.5px; color: var(--text-muted);">Ketebalan (<span id="prop-cable-topo-wval">${Number(cable.topologyStyle?.lineWidth || 2.5).toFixed(1)}</span>px)</label>
+                <input type="range" id="prop-cable-topo-width" min="1" max="7" step="0.5" value="${Number(cable.topologyStyle?.lineWidth || 2.5)}" style="width:100%;accent-color:var(--accent-blue);">
+              </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+              <div style="display: flex; flex-direction: column; gap: 3px;">
+                <label style="font-size: 10.5px; color: var(--text-muted);">Ujung Sumber (A)</label>
+                <select id="prop-cable-topo-sarrow" style="background: var(--bg-tertiary); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 4px; font-size: 11px; padding: 4px 6px;">
+                  <option value="none" ${(cable.topologyStyle?.startArrow || 'none') === 'none' ? 'selected' : ''}>Tanpa Panah</option>
+                  <option value="arrow" ${cable.topologyStyle?.startArrow === 'arrow' ? 'selected' : ''}>Panah</option>
+                  <option value="dot" ${cable.topologyStyle?.startArrow === 'dot' ? 'selected' : ''}>Titik</option>
+                </select>
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 3px;">
+                <label style="font-size: 10.5px; color: var(--text-muted);">Ujung Tujuan (B)</label>
+                <select id="prop-cable-topo-earrow" style="background: var(--bg-tertiary); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 4px; font-size: 11px; padding: 4px 6px;">
+                  <option value="none" ${(cable.topologyStyle?.endArrow || 'none') === 'none' ? 'selected' : ''}>Tanpa Panah</option>
+                  <option value="arrow" ${cable.topologyStyle?.endArrow === 'arrow' ? 'selected' : ''}>Panah</option>
+                  <option value="dot" ${cable.topologyStyle?.endArrow === 'dot' ? 'selected' : ''}>Titik</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- Section: Spesifikasi Jalur & Fisik -->
         <div class="panel-section">
           <span class="section-label">Spesifikasi Jalur</span>
@@ -598,6 +656,36 @@ export class ConnectionPanel {
     // Open Cisco Packet Tracer Port Picker
     document.getElementById('btn-open-port-picker')?.addEventListener('click', () => {
       eventBus.emit('cable:prompt-port-picker', { cableId });
+    });
+
+    // Live Topology Connector Style controls (Mode Topologi)
+    const patchCabTopo = (stylePatch, rerender = false) => {
+      const updated = this.cableManager.updateConnection(cableId, { topologyStyle: stylePatch });
+      if (updated) {
+        this.currentCable = updated;
+        if (rerender) this.renderCableForm(updated);
+      }
+    };
+    document.getElementById('prop-cable-topo-label')?.addEventListener('input', (e) => {
+      patchCabTopo({ label: e.target.value }, false);
+    });
+    this.container.querySelectorAll('[data-cab-topo-route]')?.forEach((btn) => {
+      btn.addEventListener('click', () => patchCabTopo({ routing: btn.getAttribute('data-cab-topo-route') }, true));
+    });
+    document.getElementById('prop-cable-topo-dash')?.addEventListener('change', (e) => {
+      patchCabTopo({ dashStyle: e.target.value || '' }, false);
+    });
+    document.getElementById('prop-cable-topo-width')?.addEventListener('input', (e) => {
+      const val = Number(e.target.value) || 2.5;
+      const lbl = document.getElementById('prop-cable-topo-wval');
+      if (lbl) lbl.textContent = val.toFixed(1);
+      patchCabTopo({ lineWidth: val }, false);
+    });
+    document.getElementById('prop-cable-topo-sarrow')?.addEventListener('change', (e) => {
+      patchCabTopo({ startArrow: e.target.value || 'none' }, false);
+    });
+    document.getElementById('prop-cable-topo-earrow')?.addEventListener('change', (e) => {
+      patchCabTopo({ endArrow: e.target.value || 'none' }, false);
     });
 
     // Live 3D cable diameter scale change
@@ -1231,11 +1319,16 @@ export class ConnectionPanel {
       syncPair('prop-cable-bow', 'prop-cable-bow-slider', d.bowOut, 0.22);
       syncPair('prop-cable-side', 'prop-cable-side-slider', typeof d.sideOffset === 'number' ? d.sideOffset : 0, 0);
       syncPair('prop-cable-sag', 'prop-cable-sag-slider', d.sagDrop, 0.1);
+      const topoLabelEl = document.getElementById('prop-cable-topo-label');
+      if (topoLabelEl && document.activeElement !== topoLabelEl) {
+        topoLabelEl.value = cable.topologyStyle?.label || '';
+      }
     });
 
     eventBus.on('connection:deselected', () => {
       this.currentCable = null;
-      if (!this.deviceManager.selectedDeviceId && !stateManager.getInspectedRoom3dId?.()) {
+      const hasSelAnno = (stateManager.getSelectedTopologyAnnotationIds?.()?.length || 0) > 0;
+      if (!this.deviceManager.selectedDeviceId && !stateManager.getInspectedRoom3dId?.() && !hasSelAnno) {
         this.renderEmpty();
       }
     });
@@ -1243,7 +1336,8 @@ export class ConnectionPanel {
     eventBus.on('connection:deleted', ({ connectionId }) => {
       if (this.currentCable?.id === connectionId) {
         this.currentCable = null;
-        if (!stateManager.getInspectedRoom3dId?.()) {
+        const hasSelAnno = (stateManager.getSelectedTopologyAnnotationIds?.()?.length || 0) > 0;
+        if (!stateManager.getInspectedRoom3dId?.() && !hasSelAnno) {
           this.renderEmpty();
         }
       }

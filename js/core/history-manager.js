@@ -43,7 +43,8 @@ export class HistoryManager {
       connections: JSON.parse(JSON.stringify(this.cableManager.getAllConnections())),
       rooms3d: JSON.parse(JSON.stringify(stateManager.getRooms3d())),
       objects3d: JSON.parse(JSON.stringify(stateManager.getObjects3d())),
-      roads3d: JSON.parse(JSON.stringify(stateManager.getRoads3d()))
+      roads3d: JSON.parse(JSON.stringify(stateManager.getRoads3d())),
+      topologyDiagram: JSON.parse(JSON.stringify(stateManager.getTopologyDiagram()))
     };
   }
 
@@ -76,7 +77,8 @@ export class HistoryManager {
           JSON.stringify(top.connections) === JSON.stringify(current.connections) &&
           JSON.stringify(top.objects3d || []) === JSON.stringify(current.objects3d || []) &&
           JSON.stringify(top.rooms3d || []) === JSON.stringify(current.rooms3d || []) &&
-          JSON.stringify(top.roads3d || []) === JSON.stringify(current.roads3d || [])) {
+          JSON.stringify(top.roads3d || []) === JSON.stringify(current.roads3d || []) &&
+          JSON.stringify(top.topologyDiagram || null) === JSON.stringify(current.topologyDiagram || null)) {
         return;
       }
     }
@@ -142,6 +144,10 @@ export class HistoryManager {
 
     eventBus.on('road3d:changed', () => {
       handleMutation('Ubah Jalan 3D');
+    });
+
+    eventBus.on('topology:diagram-changed', () => {
+      handleMutation('Ubah Diagram Topologi');
     });
   }
 
@@ -215,6 +221,7 @@ export class HistoryManager {
     this.cableManager.deselectConnection();
     stateManager.deselectObject3d?.();
     stateManager.deselectRoad3d?.();
+    stateManager.deselectTopologyAnnotations?.();
 
     if (Array.isArray(snapshot.rooms3d)) {
       stateManager.setRooms3d(JSON.parse(JSON.stringify(snapshot.rooms3d)));
@@ -224,6 +231,9 @@ export class HistoryManager {
     }
     if (Array.isArray(snapshot.roads3d)) {
       stateManager.setRoads3d(JSON.parse(JSON.stringify(snapshot.roads3d)));
+    }
+    if (snapshot.topologyDiagram) {
+      stateManager.setTopologyDiagram(JSON.parse(JSON.stringify(snapshot.topologyDiagram)));
     }
 
     // 1. Restore Devices:

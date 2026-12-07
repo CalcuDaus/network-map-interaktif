@@ -1,7 +1,7 @@
 
 
 # Project Memory — network-map-interaktif
-> 121 notes | Score threshold: >40
+> 128 notes | Score threshold: >40
 
 ## Safety — Never Run Destructive Commands
 
@@ -18,28 +18,9 @@
 
 **Stack:** JavaScript · DB: MySQL
 
-## 📝 NOTE: 1 uncommitted file(s) in working tree.\n\n## Important Warnings
-
-- **gotcha in state-manager.js** — File updated (external): js/core/state-manager.js
-
-Content summary (55
-
-## Active: `.git`
-
-- **convention in .gitignore**
-- **convention in .gitignore**
-
-## Project Standards
+## 📝 NOTE: 1 uncommitted file(s) in working tree.\n\n## Project Standards
 
 - what-changed in index.html — confirmed 3x
-- Fixed null crash in Math — offloads heavy computation off the main thread — confirmed 6x
-- Fixed null crash in Emerald — hardens HTTP security headers — confirmed 4x
-- convention in .gitignore
-- convention in .gitignore
-
-## Recent Decisions
-
-- decision in index.html
 
 ## Learned Patterns
 

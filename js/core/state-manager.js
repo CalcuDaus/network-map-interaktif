@@ -5,6 +5,64 @@
 
 import { eventBus } from './event-bus.js';
 
+export const DEFAULT_TOPOLOGY_CANVAS_CONFIG = Object.freeze({
+  gridStyle: 'dots', // 'dots' | 'lines' | 'blueprint' | 'none'
+  gridSize: 24,
+  snapToGrid: true,
+  smartGuides: true,
+  backgroundColor: '',
+  defaultRouting: 'straight', // 'straight' | 'orthogonal' | 'curved'
+  showLegend: false,
+  showTitleBlock: false,
+  titleText: 'Topologi Jaringan',
+  subtitleText: '',
+  nodeDisplayFields: {
+    ip: true,
+    subnet: false,
+    vlan: true,
+    gateway: false,
+    mac: false,
+    model: false
+  }
+});
+
+export function normalizeTopologyDiagram(raw = null) {
+  const baseCanvas = {
+    ...DEFAULT_TOPOLOGY_CANVAS_CONFIG,
+    nodeDisplayFields: { ...DEFAULT_TOPOLOGY_CANVAS_CONFIG.nodeDisplayFields }
+  };
+  if (!raw || typeof raw !== 'object') {
+    return { canvas: baseCanvas, annotations: [] };
+  }
+  const srcCanvas = raw.canvas && typeof raw.canvas === 'object' ? raw.canvas : {};
+  const validGridStyles = ['dots', 'lines', 'blueprint', 'none'];
+  const validRoutings = ['straight', 'orthogonal', 'curved'];
+  const canvas = {
+    ...baseCanvas,
+    ...srcCanvas,
+    gridStyle: validGridStyles.includes(srcCanvas.gridStyle) ? srcCanvas.gridStyle : baseCanvas.gridStyle,
+    gridSize: Math.max(8, Math.min(64, Number(srcCanvas.gridSize) || baseCanvas.gridSize)),
+    snapToGrid: typeof srcCanvas.snapToGrid === 'boolean' ? srcCanvas.snapToGrid : baseCanvas.snapToGrid,
+    smartGuides: typeof srcCanvas.smartGuides === 'boolean' ? srcCanvas.smartGuides : baseCanvas.smartGuides,
+    backgroundColor: typeof srcCanvas.backgroundColor === 'string' ? srcCanvas.backgroundColor.trim() : '',
+    defaultRouting: validRoutings.includes(srcCanvas.defaultRouting) ? srcCanvas.defaultRouting : baseCanvas.defaultRouting,
+    showLegend: Boolean(srcCanvas.showLegend),
+    showTitleBlock: Boolean(srcCanvas.showTitleBlock),
+    titleText: typeof srcCanvas.titleText === 'string' ? srcCanvas.titleText : baseCanvas.titleText,
+    subtitleText: typeof srcCanvas.subtitleText === 'string' ? srcCanvas.subtitleText : '',
+    nodeDisplayFields: {
+      ...baseCanvas.nodeDisplayFields,
+      ...(srcCanvas.nodeDisplayFields && typeof srcCanvas.nodeDisplayFields === 'object' ? srcCanvas.nodeDisplayFields : {})
+    }
+  };
+  const annotations = Array.isArray(raw.annotations)
+    ? raw.annotations
+        .filter((a) => a && typeof a === 'object' && a.id)
+        .map((a) => ({ ...a }))
+    : [];
+  return { canvas, annotations };
+}
+
 class StateManager {
   constructor() {
     this.state = {
@@ -24,7 +82,8 @@ class StateManager {
         updatedAt: new Date().toISOString(),
         rooms3d: [],
         objects3d: [],
-        roads3d: []
+        roads3d: [],
+        topologyDiagram: normalizeTopologyDiagram(null)
       },
       // Active primary workspace mode: 'network' (Simulasi Jaringan, default) | 'build' (Edit Bangunan)
       workspaceMode: 'network',
@@ -44,6 +103,8 @@ class StateManager {
       inspectedRoom3dId: null,
       // Selected 3D road ID
       selectedRoad3dId: null,
+      // Selected Topology Canvas annotation IDs (labels, zones, callouts, notes, shapes)
+      selectedTopologyAnnotationIds: [],
       // Viewport transform
       viewport: {
         x: 0,
@@ -479,6 +540,226 @@ class StateManager {
 
   getSelectedRoad3dId() {
     return this.state.selectedRoad3dId || null;
+  }
+
+  // =========================================================================
+  // Topology Canvas Diagram State (Annotations, Zones, Labels, Canvas Style)
+  // =========================================================================
+
+  getTopologyDiagram() {
+    if (!this.state.project.topologyDiagram) {
+      this.state.project.topologyDiagram = normalizeTopologyDiagram(null);
+    }
+    return this.state.project.topologyDiagram;
+  }
+
+  setTopologyDiagram(rawDiagram, { silent = false } = {}) {
+    this.state.project.topologyDiagram = normalizeTopologyDiagram(rawDiagram);
+    const validIds = new Set(this.state.project.topologyDiagram.annotations.map((a) => a.id));
+    this.state.selectedTopologyAnnotationIds = (this.state.selectedTopologyAnnotationIds || []).filter((id) => validIds.has(id));
+    if (!silent) {
+      eventBus.emit('topology:diagram-changed', { diagram: this.state.project.topologyDiagram });
+      eventBus.emit('topology:annotation-selection-changed', {
+        ids: [...this.state.selectedTopologyAnnotationIds],
+        primary: this.getPrimarySelectedTopologyAnnotation()
+      });
+    }
+    return this.state.project.topologyDiagram;
+  }
+
+  getTopologyCanvasConfig() {
+    return this.getTopologyDiagram().canvas;
+  }
+
+  updateTopologyCanvasConfig(patch = {}) {
+    if (!patch || typeof patch !== 'object') return this.getTopologyCanvasConfig();
+    const cur = this.getTopologyDiagram();
+    const mergedCanvas = {
+      ...cur.canvas,
+      ...patch,
+      nodeDisplayFields: patch.nodeDisplayFields
+        ? { ...(cur.canvas.nodeDisplayFields || {}), ...patch.nodeDisplayFields }
+        : { ...(cur.canvas.nodeDisplayFields || {}) }
+    };
+    this.state.project.topologyDiagram = normalizeTopologyDiagram({
+      canvas: mergedCanvas,
+      annotations: cur.annotations
+    });
+    eventBus.emit('topology:diagram-changed', { diagram: this.state.project.topologyDiagram, kind: 'canvas' });
+    return this.state.project.topologyDiagram.canvas;
+  }
+
+  getTopologyAnnotations() {
+    return this.getTopologyDiagram().annotations;
+  }
+
+  getTopologyAnnotationById(id) {
+    if (!id) return null;
+    return this.getTopologyAnnotations().find((a) => a.id === id) || null;
+  }
+
+  setTopologyAnnotations(list = []) {
+    const cur = this.getTopologyDiagram();
+    const clean = Array.isArray(list) ? list.filter((a) => a && a.id).map((a) => ({ ...a })) : [];
+    cur.annotations = clean;
+    const validIds = new Set(clean.map((a) => a.id));
+    this.state.selectedTopologyAnnotationIds = (this.state.selectedTopologyAnnotationIds || []).filter((id) => validIds.has(id));
+    eventBus.emit('topology:diagram-changed', { diagram: cur, kind: 'annotations' });
+    return clean;
+  }
+
+  addTopologyAnnotation(annoData, { select = true } = {}) {
+    if (!annoData || !annoData.id) return null;
+    const cur = this.getTopologyDiagram();
+    const item = { ...annoData };
+    if (!Number.isFinite(Number(item.zIndex))) {
+      const sameGroup = cur.annotations.filter((a) => (a.kind === 'zone') === (item.kind === 'zone'));
+      const maxZ = sameGroup.reduce((m, a) => Math.max(m, Number(a.zIndex) || 0), item.kind === 'zone' ? -10 : 10);
+      item.zIndex = maxZ + 1;
+    }
+    cur.annotations = [...cur.annotations, item];
+    eventBus.emit('topology:diagram-changed', { diagram: cur, kind: 'add', annotation: item });
+    if (select) {
+      this.selectTopologyAnnotation(item.id, { additive: false });
+    }
+    return item;
+  }
+
+  updateTopologyAnnotation(id, updates = {}) {
+    if (!id || !updates || typeof updates !== 'object') return null;
+    const cur = this.getTopologyDiagram();
+    const idx = cur.annotations.findIndex((a) => a.id === id);
+    if (idx < 0) return null;
+    const updated = { ...cur.annotations[idx], ...updates, id };
+    const next = [...cur.annotations];
+    next[idx] = updated;
+    cur.annotations = next;
+    eventBus.emit('topology:diagram-changed', { diagram: cur, kind: 'update', annotation: updated });
+    return updated;
+  }
+
+  updateTopologyAnnotationsBatch(updatesList = []) {
+    if (!Array.isArray(updatesList) || updatesList.length === 0) return [];
+    const cur = this.getTopologyDiagram();
+    const map = new Map();
+    updatesList.forEach((u) => {
+      if (!u || !u.id) return;
+      const patch = u.updates && typeof u.updates === 'object' ? u.updates : u;
+      map.set(u.id, patch);
+    });
+    if (map.size === 0) return [];
+    const updatedItems = [];
+    cur.annotations = cur.annotations.map((a) => {
+      const patch = map.get(a.id);
+      if (!patch) return a;
+      const merged = { ...a, ...patch, id: a.id };
+      updatedItems.push(merged);
+      return merged;
+    });
+    eventBus.emit('topology:diagram-changed', { diagram: cur, kind: 'batch', annotations: updatedItems });
+    return updatedItems;
+  }
+
+  deleteTopologyAnnotations(ids = []) {
+    const idSet = new Set(Array.isArray(ids) ? ids : [ids]);
+    if (idSet.size === 0) return 0;
+    const cur = this.getTopologyDiagram();
+    const prevLen = cur.annotations.length;
+    cur.annotations = cur.annotations.filter((a) => !idSet.has(a.id));
+    const removed = prevLen - cur.annotations.length;
+    if (removed > 0) {
+      const prevSel = this.state.selectedTopologyAnnotationIds || [];
+      this.state.selectedTopologyAnnotationIds = prevSel.filter((id) => !idSet.has(id));
+      eventBus.emit('topology:diagram-changed', { diagram: cur, kind: 'delete', deletedIds: Array.from(idSet) });
+      eventBus.emit('topology:annotation-selection-changed', {
+        ids: [...this.state.selectedTopologyAnnotationIds],
+        selectedIds: [...this.state.selectedTopologyAnnotationIds],
+        primary: this.getPrimarySelectedTopologyAnnotation()
+      });
+    }
+    return removed;
+  }
+
+  deleteTopologyAnnotation(id) {
+    return this.deleteTopologyAnnotations([id]) > 0;
+  }
+
+  reorderTopologyAnnotation(id, direction = 'front') {
+    const cur = this.getTopologyDiagram();
+    const target = cur.annotations.find((a) => a.id === id);
+    if (!target) return null;
+    const isZone = target.kind === 'zone';
+    const peers = cur.annotations
+      .filter((a) => (a.kind === 'zone') === isZone)
+      .sort((a, b) => (Number(a.zIndex) || 0) - (Number(b.zIndex) || 0));
+    const curIdx = peers.findIndex((a) => a.id === id);
+    if (curIdx < 0) return null;
+
+    let nextOrder = [...peers];
+    if (direction === 'front') {
+      nextOrder.splice(curIdx, 1);
+      nextOrder.push(target);
+    } else if (direction === 'back') {
+      nextOrder.splice(curIdx, 1);
+      nextOrder.unshift(target);
+    } else if (direction === 'forward' && curIdx < peers.length - 1) {
+      [nextOrder[curIdx], nextOrder[curIdx + 1]] = [nextOrder[curIdx + 1], nextOrder[curIdx]];
+    } else if (direction === 'backward' && curIdx > 0) {
+      [nextOrder[curIdx - 1], nextOrder[curIdx]] = [nextOrder[curIdx], nextOrder[curIdx - 1]];
+    }
+
+    const baseZ = isZone ? -100 : 10;
+    const patches = nextOrder.map((a, idx) => ({ id: a.id, zIndex: baseZ + idx }));
+    this.updateTopologyAnnotationsBatch(patches);
+    return this.getTopologyAnnotationById(id);
+  }
+
+  getSelectedTopologyAnnotationIds() {
+    return Array.isArray(this.state.selectedTopologyAnnotationIds)
+      ? [...this.state.selectedTopologyAnnotationIds]
+      : [];
+  }
+
+  getPrimarySelectedTopologyAnnotation() {
+    const ids = this.state.selectedTopologyAnnotationIds || [];
+    if (ids.length === 0) return null;
+    return this.getTopologyAnnotationById(ids[ids.length - 1]);
+  }
+
+  selectTopologyAnnotation(id, { additive = false } = {}) {
+    if (!id || !this.getTopologyAnnotationById(id)) return [];
+    const cur = this.state.selectedTopologyAnnotationIds || [];
+    let next;
+    if (additive) {
+      next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+    } else {
+      next = [id];
+    }
+    this.state.selectedTopologyAnnotationIds = next;
+    eventBus.emit('topology:annotation-selection-changed', {
+      ids: [...next],
+      selectedIds: [...next],
+      primary: this.getPrimarySelectedTopologyAnnotation()
+    });
+    return next;
+  }
+
+  setSelectedTopologyAnnotationIds(ids = []) {
+    const validIds = new Set(this.getTopologyAnnotations().map((a) => a.id));
+    const next = Array.from(new Set((Array.isArray(ids) ? ids : []).filter((id) => validIds.has(id))));
+    this.state.selectedTopologyAnnotationIds = next;
+    eventBus.emit('topology:annotation-selection-changed', {
+      ids: [...next],
+      selectedIds: [...next],
+      primary: this.getPrimarySelectedTopologyAnnotation()
+    });
+    return next;
+  }
+
+  deselectTopologyAnnotations() {
+    if (!this.state.selectedTopologyAnnotationIds || this.state.selectedTopologyAnnotationIds.length === 0) return;
+    this.state.selectedTopologyAnnotationIds = [];
+    eventBus.emit('topology:annotation-selection-changed', { ids: [], selectedIds: [], primary: null });
   }
 
   /**

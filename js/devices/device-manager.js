@@ -115,6 +115,20 @@ export class DeviceManager {
     const updatedSpecs = updates.specs
       ? { ...(existing.specs || {}), ...updates.specs }
       : existing.specs;
+    const updatedTopologyStyle = updates.topologyStyle
+      ? {
+          ...(existing.topologyStyle || {}),
+          ...updates.topologyStyle,
+          ...(updates.topologyStyle.showFields || existing.topologyStyle?.showFields
+            ? {
+                showFields: {
+                  ...(existing.topologyStyle?.showFields || {}),
+                  ...(updates.topologyStyle.showFields || {})
+                }
+              }
+            : {})
+        }
+      : existing.topologyStyle;
 
     const updatedDevice = {
       ...existing,
@@ -122,6 +136,7 @@ export class DeviceManager {
       network: updatedNetwork,
       inventory: updatedInventory,
       specs: updatedSpecs,
+      ...(updatedTopologyStyle !== undefined ? { topologyStyle: updatedTopologyStyle } : {}),
       updatedAt: new Date().toISOString()
     };
 
