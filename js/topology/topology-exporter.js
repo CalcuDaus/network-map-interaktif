@@ -11,6 +11,7 @@ import {
   getAnnotationBounds,
   getAnnotationFullBounds,
   hexToRgba,
+  isBackLayerAnnotation,
   resolveCalloutPointerWorld,
   sortAnnotationsByOrder
 } from './topology-annotations.js';
@@ -222,7 +223,7 @@ export function buildTopologySvgString({
 
   const orderedAnnos = sortAnnotationsByOrder(annotations);
   const zoneSvg = orderedAnnos
-    .filter((a) => a.kind === 'zone')
+    .filter((a) => isBackLayerAnnotation(a))
     .map((a) => buildSvgAnnotation(a, devPosMap, { defaultText, mutedText, isDark, bgColor }))
     .join('\n');
 
@@ -329,7 +330,7 @@ export function buildTopologySvgString({
   }).join('\n');
 
   const fgSvg = orderedAnnos
-    .filter((a) => a.kind !== 'zone')
+    .filter((a) => !isBackLayerAnnotation(a))
     .map((a) => buildSvgAnnotation(a, devPosMap, { defaultText, mutedText, isDark, bgColor }))
     .join('\n');
 

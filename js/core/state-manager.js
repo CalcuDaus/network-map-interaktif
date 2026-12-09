@@ -688,27 +688,72 @@ class StateManager {
     const cur = this.getTopologyDiagram();
     const target = cur.annotations.find((a) => a.id === id);
     if (!target) return null;
-    const isZone = target.kind === 'zone';
+
+    const isContainerKind = target.kind === 'zone' || target.kind === 'shape';
+    const isInBackLayer = (a) => (
+      a.kind === 'zone' || a.kind === 'shape'
+        ? (!Number.isFinite(Number(a.zIndex)) || Number(a.zIndex) < 100)
+        : (Number.isFinite(Number(a.zIndex)) && Number(a.zIndex) < 0)
+    );
+
+    if (isContainerKind) {
+      // Zones & shapes always reorder within the background container layer (behind devices/cables)
+      const backPeers = cur.annotations
+        .filter((a) => isInBackLayer(a))
+        .sort((a, b) => (Number(a.zIndex) || 0) - (Number(b.zIndex) || 0));
+      const curIdx = backPeers.findIndex((a) => a.id === id);
+      if (curIdx < 0) return null;
+      const nextOrder = [...backPeers];
+      if (direction === 'front') {
+        nextOrder.splice(curIdx, 1);
+        nextOrder.push(target);
+      } else if (direction === 'back') {
+        nextOrder.splice(curIdx, 1);
+        nextOrder.unshift(target);
+      } else if (direction === 'forward' && curIdx < backPeers.length - 1) {
+        [nextOrder[curIdx], nextOrder[curIdx + 1]] = [nextOrder[curIdx + 1], nextOrder[curIdx]];
+      } else if (direction === 'backward' && curIdx > 0) {
+        [nextOrder[curIdx - 1], nextOrder[curIdx]] = [nextOrder[curIdx], nextOrder[curIdx - 1]];
+      }
+      const patches = nextOrder.map((a, idx) => ({ id: a.id, zIndex: -100 + idx }));
+      this.updateTopologyAnnotationsBatch(patches);
+      return this.getTopologyAnnotationById(id);
+    }
+
+    // Foreground elements (text, note, callout): 'back' moves behind devices (zIndex < 0), 'front' brings above devices (zIndex >= 10)
+    if (direction === 'back') {
+      const backPeers = cur.annotations
+        .filter((a) => a.id !== id && isInBackLayer(a))
+        .sort((a, b) => (Number(a.zIndex) || 0) - (Number(b.zIndex) || 0));
+      const nextOrder = [target, ...backPeers];
+      const patches = nextOrder.map((a, idx) => ({ id: a.id, zIndex: -100 + idx }));
+      this.updateTopologyAnnotationsBatch(patches);
+      return this.getTopologyAnnotationById(id);
+    }
+
+    if (direction === 'front') {
+      const fgPeers = cur.annotations
+        .filter((a) => a.id !== id && !isInBackLayer(a))
+        .sort((a, b) => (Number(a.zIndex) || 0) - (Number(b.zIndex) || 0));
+      const nextOrder = [...fgPeers, target];
+      const patches = nextOrder.map((a, idx) => ({ id: a.id, zIndex: 10 + idx }));
+      this.updateTopologyAnnotationsBatch(patches);
+      return this.getTopologyAnnotationById(id);
+    }
+
+    const sameLayer = isInBackLayer(target);
     const peers = cur.annotations
-      .filter((a) => (a.kind === 'zone') === isZone)
+      .filter((a) => isInBackLayer(a) === sameLayer)
       .sort((a, b) => (Number(a.zIndex) || 0) - (Number(b.zIndex) || 0));
     const curIdx = peers.findIndex((a) => a.id === id);
     if (curIdx < 0) return null;
-
-    let nextOrder = [...peers];
-    if (direction === 'front') {
-      nextOrder.splice(curIdx, 1);
-      nextOrder.push(target);
-    } else if (direction === 'back') {
-      nextOrder.splice(curIdx, 1);
-      nextOrder.unshift(target);
-    } else if (direction === 'forward' && curIdx < peers.length - 1) {
+    const nextOrder = [...peers];
+    if (direction === 'forward' && curIdx < peers.length - 1) {
       [nextOrder[curIdx], nextOrder[curIdx + 1]] = [nextOrder[curIdx + 1], nextOrder[curIdx]];
     } else if (direction === 'backward' && curIdx > 0) {
       [nextOrder[curIdx - 1], nextOrder[curIdx]] = [nextOrder[curIdx], nextOrder[curIdx - 1]];
     }
-
-    const baseZ = isZone ? -100 : 10;
+    const baseZ = sameLayer ? -100 : 10;
     const patches = nextOrder.map((a, idx) => ({ id: a.id, zIndex: baseZ + idx }));
     this.updateTopologyAnnotationsBatch(patches);
     return this.getTopologyAnnotationById(id);

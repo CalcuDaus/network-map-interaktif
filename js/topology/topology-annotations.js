@@ -233,6 +233,24 @@ export function hexToRgba(hex, alpha = 1) {
 }
 
 /**
+ * Determine whether an annotation belongs to the background/container layer
+ * rendered and hit-tested behind devices & cables.
+ * - `zone` and `shape` containers always sit behind devices (unless explicitly given zIndex >= 100)
+ *   so devices placed inside rooms/boxes can always be selected and dragged freely.
+ * - `text`, `note`, and `callout` default to foreground above devices, and move behind devices
+ *   when sent to back (`zIndex < 0`).
+ * @param {Object} anno
+ */
+export function isBackLayerAnnotation(anno) {
+  if (!anno) return false;
+  const z = Number(anno.zIndex);
+  if (anno.kind === 'zone' || anno.kind === 'shape') {
+    return !Number.isFinite(z) || z < 100;
+  }
+  return Number.isFinite(z) && z < 0;
+}
+
+/**
  * Create a fully normalized topology annotation object from a preset name or kind.
  * @param {string} [presetKey='text']
  * @param {Object} [overrides={}]
@@ -273,7 +291,9 @@ export function createTopologyAnnotation(presetKey = 'text', overrides = {}) {
     width,
     height,
     rotation: Number(overrides.rotation) || 0,
-    zIndex: Number.isFinite(Number(overrides.zIndex)) ? Number(overrides.zIndex) : (kind === 'zone' ? 0 : 10),
+    zIndex: Number.isFinite(Number(overrides.zIndex))
+      ? Number(overrides.zIndex)
+      : ((kind === 'zone' || kind === 'shape') ? 0 : 10),
     locked: Boolean(overrides.locked),
     text: typeof overrides.text === 'string' ? overrides.text : preset.text,
     subtext: typeof overrides.subtext === 'string' ? overrides.subtext : (preset.subtext || ''),
@@ -643,17 +663,18 @@ export function getAnnotationFullBounds(anno, ctx = null) {
  * @param {Array<Object>} annotations
  * @param {number} wx
  * @param {number} wy
- * @param {{ layer?: 'all'|'zones'|'foreground', padding?: number }} [opts]
+ * @param {{ layer?: 'all'|'zones'|'foreground', padding?: number, skipLocked?: boolean }} [opts]
  * @returns {Object|null}
  */
-export function hitTestAnnotations(annotations, wx, wy, { layer = 'all', padding = 4 } = {}) {
+export function hitTestAnnotations(annotations, wx, wy, { layer = 'all', padding = 4, skipLocked = false } = {}) {
   const ordered = sortAnnotationsByOrder(annotations);
   for (let i = ordered.length - 1; i >= 0; i--) {
     const a = ordered[i];
     if (!a) continue;
-    const isZone = a.kind === 'zone';
-    if (layer === 'zones' && !isZone) continue;
-    if (layer === 'foreground' && isZone) continue;
+    const isBack = isBackLayerAnnotation(a);
+    if (layer === 'zones' && !isBack) continue;
+    if (layer === 'foreground' && isBack) continue;
+    if (skipLocked && a.locked) continue;
     const b = getAnnotationBounds(a);
 
     // Transform pointer into local unrotated coords if rotated
@@ -899,9 +920,9 @@ export function renderTopologyAnnotationsLayer(ctx, annotations, {
 
   ordered.forEach((anno) => {
     if (!anno) return;
-    const isZone = anno.kind === 'zone';
-    if (layer === 'zones' && !isZone) return;
-    if (layer === 'foreground' && isZone) return;
+    const isBack = isBackLayerAnnotation(anno);
+    if (layer === 'zones' && !isBack) return;
+    if (layer === 'foreground' && isBack) return;
 
     const b = getAnnotationBounds(anno);
     const isSelected = selectedSet.has(anno.id);

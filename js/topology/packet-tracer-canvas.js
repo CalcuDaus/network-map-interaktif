@@ -423,6 +423,7 @@ export class PacketTracerTopologyEngine {
       </div>
     `;
     this.container.appendChild(this.dockEl);
+    this._bindHorizontalWheelScroll(this.dockEl);
 
     // 1b. Shared Floating Popover for "+ Elemen" and "Kanvas"
     this.popoverEl = document.createElement('div');
@@ -1230,8 +1231,12 @@ export class PacketTracerTopologyEngine {
         }
       }
 
-      // 3. Foreground annotations (text, note, callout, shape)
-      const hitFgAnno = hitTestAnnotations(annotations, world.x, world.y, { layer: 'foreground' });
+      // 3. Foreground annotations (unlocked text, note, callout above devices).
+      // Devices always take priority over shapes, zones, sent-to-back elements, and locked elements!
+      const hitFgAnno = hitTestAnnotations(annotations, world.x, world.y, {
+        layer: 'foreground',
+        skipLocked: Boolean(hitDev)
+      });
       if (hitFgAnno) {
         this._beginAnnotationSelectionAndDrag(hitFgAnno, world, ev);
         return;
@@ -1504,15 +1509,18 @@ export class PacketTracerTopologyEngine {
       const world = this.screenToWorld(pt.x, pt.y);
       const annotations = this.getAnnotations();
 
-      // Foreground annotation inline edit
-      const hitFg = hitTestAnnotations(annotations, world.x, world.y, { layer: 'foreground' });
-      if (hitFg && !hitFg.locked) {
+      // Foreground annotation inline edit (never intercepts devices sitting underneath)
+      const hitDev = this.getNodeAtWorldPos(world.x, world.y);
+      const hitFg = hitTestAnnotations(annotations, world.x, world.y, {
+        layer: 'foreground',
+        skipLocked: true
+      });
+      if (hitFg && !hitFg.locked && !hitDev) {
         this.openInlineEditor('annotation', hitFg.id);
         return;
       }
 
       // Device double-click opens Terminal/Config directly in Right Sidebar (or modal fallback)
-      const hitDev = this.getNodeAtWorldPos(world.x, world.y);
       if (hitDev) {
         this.openDevicePanelInSidebar(hitDev.id);
         return;
@@ -2487,6 +2495,35 @@ export class PacketTracerTopologyEngine {
     this._syncNodeQuickBar(this._getSingleSelectedDevice());
   }
 
+  _bindHorizontalWheelScroll(el) {
+    if (!el || el._netmapHWheelBound || typeof el.addEventListener !== 'function') return;
+    el._netmapHWheelBound = true;
+    el.addEventListener('wheel', (ev) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      const delta = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
+      if (!delta) return;
+      ev.preventDefault();
+      el.scrollLeft += delta;
+    }, { passive: false });
+  }
+
+  _scrollActiveSidebarToolIntoView(toolsEl, prevScrollLeft = 0) {
+    if (!toolsEl) return;
+    if (Number.isFinite(prevScrollLeft) && prevScrollLeft > 0) {
+      toolsEl.scrollLeft = prevScrollLeft;
+    }
+    const activeBtn = toolsEl.querySelector?.('.topo-sb-tool-btn.active');
+    if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          activeBtn.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+        });
+      } else {
+        activeBtn.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+      }
+    }
+  }
+
   _syncNodeQuickBar(dev) {
     // Always keep the legacy center-bottom floating pill hidden so it never blocks devices on mobile/desktop
     if (this.nodeQuickBarEl) {
@@ -2498,6 +2535,7 @@ export class PacketTracerTopologyEngine {
       ? document.getElementById('topo-sidebar-device-tools')
       : null;
     if (!toolsEl) return;
+    this._bindHorizontalWheelScroll(toolsEl);
 
     const inBuild = stateManager.getWorkspaceMode?.() === 'build';
     if (!dev || !this.isActive || inBuild) {
@@ -2530,6 +2568,7 @@ export class PacketTracerTopologyEngine {
       this._setSidebarDevicePanelVisible(true);
     }
 
+    const prevScrollLeft = Number(toolsEl.scrollLeft) || 0;
     toolsEl.classList.remove('hidden');
     toolsEl.style.display = 'flex';
 
@@ -2578,6 +2617,7 @@ export class PacketTracerTopologyEngine {
         this._syncNodeQuickBar(this.deviceManager?.getDeviceById?.(dev.id) || { ...latest, status: nextStatus });
         this.requestRender();
       });
+      this._scrollActiveSidebarToolIntoView(toolsEl, prevScrollLeft);
       return;
     }
 
@@ -2617,6 +2657,7 @@ export class PacketTracerTopologyEngine {
         this.openDevicePanelInSidebar(dev.id, btn.getAttribute('data-pt-quick-tab'));
       });
     });
+    this._scrollActiveSidebarToolIntoView(toolsEl, prevScrollLeft);
   }
 
   setTool(tool) {

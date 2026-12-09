@@ -118,6 +118,7 @@ body.hide-map-info-hud .map-info-hud {
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-height: 0;
   overflow: hidden;
   transition: width var(--transition-normal), min-width var(--transition-normal), transform var(--transition-normal);
   z-index: 20;
@@ -173,7 +174,8 @@ body.hide-map-info-hud .map-info-hud {
 }
 
 .sidebar-content {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 12px;
@@ -2178,10 +2180,17 @@ body.is-mobile-touch.workspace-fullscreen.mobile-dock-minimized #hud-3d-controls
 }
 
 /* Give Right Sidebar slightly wider comfortable room when showing embedded Terminal / Config / Desktop */
-@media (min-width: 901px) {
+@media (min-width: 901px) and (max-width: 1200px) {
   .sidebar-right.is-pt-device-active:not(.collapsed) {
-    width: min(410px, 38vw);
-    min-width: 340px;
+    width: min(330px, 34vw);
+    min-width: 280px;
+  }
+}
+
+@media (min-width: 1201px) {
+  .sidebar-right.is-pt-device-active:not(.collapsed) {
+    width: min(390px, 32vw);
+    min-width: 320px;
   }
 }
 
