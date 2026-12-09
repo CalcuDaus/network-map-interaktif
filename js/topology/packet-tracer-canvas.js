@@ -1648,7 +1648,7 @@ export class PacketTracerTopologyEngine {
     this._syncQuickStyleBar();
 
     if (anno.locked) {
-      this.updateHint(`"${anno.text || 'Elemen'}" dikunci — buka kunci di Quick Bar atau Panel Kanan untuk menggeser.`);
+      this.updateHint(`"${anno.text || 'Elemen'}" dikunci — buka kunci di Panel Properti untuk menggeser.`);
       this.requestRender();
       return;
     }
@@ -2084,105 +2084,10 @@ export class PacketTracerTopologyEngine {
       return;
     }
 
-    // Case B: Single Annotation Selected
+    // Case B: Single Annotation Selected -> no floating shortcut bar on canvas; all controls live in Right Sidebar Properti
     if (selAnnoIds.length === 1 && selDevIds.length === 0) {
-      const anno = stateManager.getTopologyAnnotationById?.(selAnnoIds[0]);
-      if (!anno) {
-        this.quickStyleBarEl.classList.add('hidden');
-        return;
-      }
-      const swatches = TOPOLOGY_SWATCH_COLORS.slice(0, 6).map((hex) => `
-        <button type="button" class="pt-qsb-swatch ${anno.strokeColor === hex ? 'active' : ''}" data-anno-color="${hex}" style="background:${hex};" title="Warna ${hex}"></button>
-      `).join('');
-
-      this.quickStyleBarEl.classList.remove('hidden');
-      this.quickStyleBarEl.innerHTML = `
-        <div class="pt-qsb-swatches">${swatches}</div>
-        <span class="pt-qsb-sep"></span>
-        <button type="button" class="pt-qsb-btn" data-anno-act="edit" title="Edit Teks (Double-Click)">${uiIcon('pencil', 12)} <span>Edit</span></button>
-        <button type="button" class="pt-qsb-btn" data-anno-act="font-dec" title="Perkecil Font">A-</button>
-        <button type="button" class="pt-qsb-btn" data-anno-act="font-inc" title="Perbesar Font">A+</button>
-        <button type="button" class="pt-qsb-btn ${anno.fontWeight === '700' ? 'active' : ''}" data-anno-act="bold" title="Tebal (Bold)">${uiIcon('bold', 12)}</button>
-        <button type="button" class="pt-qsb-btn" data-anno-act="vpos" title="Ubah Letak Label (Atas / Border / Luar / Tengah / Bawah)">Letak</button>
-        ${anno.kind === 'zone' ? `<button type="button" class="pt-qsb-btn" data-anno-act="variant" title="Ganti Gaya Zona (Header / Rounded / Dashed / Cloud)">Gaya</button>` : ''}
-        <span class="pt-qsb-sep"></span>
-        <button type="button" class="pt-qsb-btn" data-anno-act="front" title="Bawa ke Depan">${uiIcon('bring-to-front', 12)}</button>
-        <button type="button" class="pt-qsb-btn" data-anno-act="back" title="Kirim ke Belakang">${uiIcon('send-to-back', 12)}</button>
-        <button type="button" class="pt-qsb-btn" data-anno-act="duplicate" title="Duplikat">${uiIcon('copy', 12)}</button>
-        <button type="button" class="pt-qsb-btn ${anno.locked ? 'active' : ''}" data-anno-act="lock" title="${anno.locked ? 'Buka Kunci' : 'Kunci Posisi'}">${uiIcon(anno.locked ? 'lock' : 'unlock', 12)}</button>
-        <button type="button" class="pt-qsb-btn pt-qsb-danger" data-anno-act="delete" title="Hapus Elemen (Del)">${uiIcon('trash-2', 12)}</button>
-      `;
-
-      this.quickStyleBarEl.querySelectorAll('[data-anno-color]')?.forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const hex = btn.getAttribute('data-anno-color');
-          const patch = anno.kind === 'text'
-            ? { textColor: hex, strokeColor: hex, fillColor: hex }
-            : (anno.kind === 'note'
-                ? { fillColor: hex, strokeColor: hex, textColor: '#ffffff' }
-                : { fillColor: hex, strokeColor: hex });
-          stateManager.updateTopologyAnnotation?.(anno.id, patch);
-        });
-      });
-
-      this.quickStyleBarEl.querySelectorAll('[data-anno-act]')?.forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const act = btn.getAttribute('data-anno-act');
-          const cur = stateManager.getTopologyAnnotationById?.(anno.id);
-          if (!cur) return;
-          if (act === 'edit') {
-            this.openInlineEditor('annotation', cur.id);
-          } else if (act === 'font-dec') {
-            stateManager.updateTopologyAnnotation?.(cur.id, { fontSize: Math.max(9, (cur.fontSize || 13) - 2) });
-          } else if (act === 'font-inc') {
-            stateManager.updateTopologyAnnotation?.(cur.id, { fontSize: Math.min(36, (cur.fontSize || 13) + 2) });
-          } else if (act === 'bold') {
-            stateManager.updateTopologyAnnotation?.(cur.id, { fontWeight: cur.fontWeight === '700' ? '400' : '700' });
-          } else if (act === 'vpos') {
-            const cycleOrder = ['middle', 'top', 'top-border', 'top-outside', 'bottom', 'bottom-border', 'bottom-outside'];
-            const labels = {
-              middle: 'Tengah Kotak',
-              top: 'Dalam Atas (Dekat Border)',
-              'top-border': 'Di Atas Garis Border',
-              'top-outside': 'Luar Atas Kotak',
-              bottom: 'Dalam Bawah',
-              'bottom-border': 'Di Bawah Garis Border',
-              'bottom-outside': 'Luar Bawah Kotak'
-            };
-            const curV = TOPOLOGY_LABEL_V_POSITIONS.includes(cur.textVAlign)
-              ? cur.textVAlign
-              : (cur.kind === 'zone' || cur.kind === 'note' ? 'top' : 'middle');
-            const nextV = cycleOrder[(cycleOrder.indexOf(curV) + 1) % cycleOrder.length];
-            stateManager.updateTopologyAnnotation?.(cur.id, { textVAlign: nextV });
-            this.updateHint(`Letak label: ${labels[nextV] || nextV}`);
-          } else if (act === 'variant') {
-            const variants = ['header-box', 'rounded', 'dashed', 'cloud', 'pill'];
-            const nextV = variants[(variants.indexOf(cur.shapeVariant) + 1) % variants.length];
-            stateManager.updateTopologyAnnotation?.(cur.id, {
-              shapeVariant: nextV,
-              strokeDash: nextV === 'dashed' ? [8, 5] : (nextV === 'header-box' ? [6, 4] : [])
-            });
-          } else if (act === 'front') {
-            stateManager.reorderTopologyAnnotation?.(cur.id, 'front');
-          } else if (act === 'back') {
-            stateManager.reorderTopologyAnnotation?.(cur.id, 'back');
-          } else if (act === 'duplicate') {
-            const clone = createTopologyAnnotation(cur.presetKey || cur.kind, {
-              ...cur,
-              id: undefined,
-              x: (Number(cur.x) || 0) + 28,
-              y: (Number(cur.y) || 0) + 28,
-              locked: false
-            });
-            stateManager.addTopologyAnnotation?.(clone, { select: true });
-          } else if (act === 'lock') {
-            stateManager.updateTopologyAnnotation?.(cur.id, { locked: !cur.locked });
-          } else if (act === 'delete') {
-            stateManager.deleteTopologyAnnotation?.(cur.id);
-          }
-        });
-      });
-      this._positionQuickStyleBar();
+      this.quickStyleBarEl.classList.add('hidden');
+      this.quickStyleBarEl.innerHTML = '';
       return;
     }
 
