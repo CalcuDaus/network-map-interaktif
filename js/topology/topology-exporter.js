@@ -7,7 +7,9 @@
 import { DEVICE_CATEGORIES } from '../devices/device-library.js';
 import { getCableDefByCategory } from '../connections/cable-library.js';
 import {
+  computeAnnotationTextLayout,
   getAnnotationBounds,
+  getAnnotationFullBounds,
   hexToRgba,
   resolveCalloutPointerWorld,
   sortAnnotationsByOrder
@@ -58,11 +60,8 @@ export function computeTopologyContentBounds(devices = [], annotations = [], get
 
   (Array.isArray(annotations) ? annotations : []).forEach((anno) => {
     if (!anno) return;
-    const b = getAnnotationBounds(anno);
+    const b = getAnnotationFullBounds(anno);
     include(b.x, b.y, b.right, b.bottom);
-    if (anno.kind === 'callout' && anno.pointerTarget && Number.isFinite(Number(anno.pointerTarget.x))) {
-      include(anno.pointerTarget.x - 10, anno.pointerTarget.y - 10, anno.pointerTarget.x + 10, anno.pointerTarget.y + 10);
-    }
   });
 
   if (!Number.isFinite(minX)) {
@@ -108,7 +107,7 @@ function buildSvgArrowhead(x, y, angle, kind, color, lineWidth) {
   return `<polygon points="${x.toFixed(1)},${y.toFixed(1)} ${p1x.toFixed(1)},${p1y.toFixed(1)} ${p2x.toFixed(1)},${p2y.toFixed(1)}" fill="${escXml(color)}"/>`;
 }
 
-function buildSvgAnnotation(anno, devPosMap, { defaultText, mutedText, isDark }) {
+function buildSvgAnnotation(anno, devPosMap, { defaultText, mutedText, isDark, bgColor = '#ffffff' }) {
   const b = getAnnotationBounds(anno);
   const strokeColor = anno.strokeColor || '#2563eb';
   const fillColor = anno.fillColor || strokeColor;
@@ -118,13 +117,8 @@ function buildSvgAnnotation(anno, devPosMap, { defaultText, mutedText, isDark })
     ? ` stroke-dasharray="${anno.strokeDash.join(',')}"`
     : (anno.shapeVariant === 'dashed' ? ' stroke-dasharray="8,5"' : '');
   const textColor = anno.textColor || (anno.kind === 'note' ? '#422006' : (anno.kind === 'zone' ? strokeColor : defaultText));
-  const fontSize = Math.max(9, Math.min(36, Number(anno.fontSize) || 13));
-  const fontWeight = anno.fontWeight || '700';
-  const fontStyle = anno.fontStyle === 'italic' ? ' font-style="italic"' : '';
-  const align = anno.textAlign || (anno.kind === 'callout' || anno.kind === 'shape' ? 'center' : 'left');
-  const svgAnchor = align === 'center' ? 'middle' : (align === 'right' ? 'end' : 'start');
-  const padX = 12;
-  const textX = align === 'center' ? b.cx : (align === 'right' ? b.right - padX : b.x + padX);
+  const layout = computeAnnotationTextLayout(anno, null);
+  const svgAnchor = layout.align === 'center' ? 'middle' : (layout.align === 'right' ? 'end' : 'start');
 
   const parts = [];
   if (anno.kind === 'callout') {
@@ -163,21 +157,20 @@ function buildSvgAnnotation(anno, devPosMap, { defaultText, mutedText, isDark })
     }
   }
 
-  const lines = String(anno.text || '').split('\n');
-  const lineH = Math.round(fontSize * 1.32);
-  let startY = anno.kind === 'zone'
-    ? (anno.shapeVariant === 'cloud' ? b.y + b.height * 0.26 + fontSize : b.y + 8 + fontSize)
-    : (anno.kind === 'note' ? b.y + 12 + fontSize : b.cy - ((lines.length - 1) * lineH) * 0.5 + fontSize * 0.35);
+  if (layout.borderPillRect && String(anno.text || anno.subtext || '').trim()) {
+    const pr = layout.borderPillRect;
+    bodyParts.push(`<rect x="${pr.x.toFixed(1)}" y="${pr.y.toFixed(1)}" width="${pr.width.toFixed(1)}" height="${pr.height.toFixed(1)}" rx="6" fill="${escXml(bgColor)}"/>`);
+  }
 
-  lines.forEach((line, idx) => {
-    bodyParts.push(`<text x="${textX.toFixed(1)}" y="${(startY + idx * lineH).toFixed(1)}" text-anchor="${svgAnchor}" font-family="Poppins, Segoe UI, sans-serif" font-size="${fontSize}" font-weight="${escXml(fontWeight)}"${fontStyle} fill="${escXml(textColor)}">${escXml(line)}</text>`);
+  const svgFontStyleAttr = layout.fontStyle ? ' font-style="italic"' : '';
+  layout.lines.forEach((line, idx) => {
+    const baselineY = layout.startY + idx * layout.lineH + layout.fontSize * 0.85;
+    bodyParts.push(`<text x="${layout.anchorX.toFixed(1)}" y="${baselineY.toFixed(1)}" text-anchor="${svgAnchor}" font-family="Poppins, Segoe UI, sans-serif" font-size="${layout.fontSize}" font-weight="${escXml(layout.fontWeight)}"${svgFontStyleAttr} fill="${escXml(textColor)}">${escXml(line)}</text>`);
   });
 
-  if (anno.subtext) {
-    const subY = anno.kind === 'zone' && anno.shapeVariant === 'header-box'
-      ? b.y + 50
-      : startY + lines.length * lineH + 2;
-    bodyParts.push(`<text x="${textX.toFixed(1)}" y="${subY.toFixed(1)}" text-anchor="${svgAnchor}" font-family="Consolas, monospace" font-size="${Math.max(9.5, fontSize - 2.5)}" font-weight="600" fill="${escXml(mutedText)}">${escXml(anno.subtext)}</text>`);
+  if (layout.hasSub) {
+    const subBaselineY = layout.subY + layout.subFontSize * 0.85;
+    bodyParts.push(`<text x="${layout.anchorX.toFixed(1)}" y="${subBaselineY.toFixed(1)}" text-anchor="${svgAnchor}" font-family="Consolas, monospace" font-size="${layout.subFontSize}" font-weight="600" fill="${escXml(mutedText)}">${escXml(anno.subtext)}</text>`);
   }
 
   parts.push(`<g${rotAttr}>${bodyParts.join('')}</g>`);
@@ -230,7 +223,7 @@ export function buildTopologySvgString({
   const orderedAnnos = sortAnnotationsByOrder(annotations);
   const zoneSvg = orderedAnnos
     .filter((a) => a.kind === 'zone')
-    .map((a) => buildSvgAnnotation(a, devPosMap, { defaultText, mutedText, isDark }))
+    .map((a) => buildSvgAnnotation(a, devPosMap, { defaultText, mutedText, isDark, bgColor }))
     .join('\n');
 
   // Cables
@@ -337,7 +330,7 @@ export function buildTopologySvgString({
 
   const fgSvg = orderedAnnos
     .filter((a) => a.kind !== 'zone')
-    .map((a) => buildSvgAnnotation(a, devPosMap, { defaultText, mutedText, isDark }))
+    .map((a) => buildSvgAnnotation(a, devPosMap, { defaultText, mutedText, isDark, bgColor }))
     .join('\n');
 
   // Optional Title Block inside exported bounds

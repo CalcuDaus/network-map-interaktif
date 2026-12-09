@@ -18,17 +18,21 @@ import { getCableDefByCategory, evaluateUtpWiringCompatibility } from '../connec
 import { escapeHtml, uiIcon } from '../utils/helpers.js';
 import {
   ANNOTATION_PRESETS,
+  TOPOLOGY_LABEL_V_POSITIONS,
   TOPOLOGY_SWATCH_COLORS,
   applyAnnotationResize,
+  computeAnnotationTextLayout,
   createTopologyAnnotation,
   findItemsInsideZone,
   getAnnotationBounds,
+  getAnnotationFullBounds,
   hitTestAnnotationHandle,
   hitTestAnnotations,
   renderTopologyAnnotationsLayer,
   renderTopologyCanvasBackground,
   renderTopologyLegend,
-  renderTopologyTitleBlock
+  renderTopologyTitleBlock,
+  resolveAnnotationCanvasBg
 } from './topology-annotations.js';
 import {
   computeConnectorGeometry,
@@ -783,7 +787,10 @@ export class PacketTracerTopologyEngine {
             fontSize: a.fontSize,
             fontWeight: a.fontWeight,
             fontStyle: a.fontStyle,
-            textAlign: a.textAlign
+            textAlign: a.textAlign,
+            textVAlign: a.textVAlign,
+            labelOffsetX: a.labelOffsetX || 0,
+            labelOffsetY: a.labelOffsetY || 0
           }
         };
         this.setTool('format-painter');
@@ -884,20 +891,22 @@ export class PacketTracerTopologyEngine {
     if (targetType === 'annotation') {
       const anno = stateManager.getTopologyAnnotationById?.(id);
       if (!anno || anno.locked) return;
-      const b = getAnnotationBounds(anno);
-      const tl = this.worldToScreen(b.x, b.y);
-      const br = this.worldToScreen(b.right, b.bottom);
-      const sw = Math.max(120, br.x - tl.x);
+      const layout = computeAnnotationTextLayout(anno, this.ctx);
+      const ed = layout.editorRect;
+      const tl = this.worldToScreen(ed.x, ed.y);
+      const br = this.worldToScreen(ed.x + ed.width, ed.y + ed.height);
+      const cw = this.container?.clientWidth || 800;
+      const sw = Math.max(130, Math.min(cw - 24, br.x - tl.x));
       const sh = Math.max(32, br.y - tl.y);
 
       this._inlineEditState = { targetType: 'annotation', id, kind: anno.kind };
       this.inlineEditorEl.value = anno.text || '';
-      this.inlineEditorEl.style.left = `${Math.max(8, Math.round(tl.x))}px`;
+      this.inlineEditorEl.style.left = `${Math.max(8, Math.min(cw - sw - 8, Math.round(tl.x)))}px`;
       this.inlineEditorEl.style.top = `${Math.max(58, Math.round(tl.y))}px`;
       this.inlineEditorEl.style.width = `${Math.round(sw)}px`;
       this.inlineEditorEl.style.minHeight = `${Math.round(sh)}px`;
       this.inlineEditorEl.style.fontSize = `${Math.max(11, Math.round((anno.fontSize || 13) * this.zoom))}px`;
-      this.inlineEditorEl.style.textAlign = anno.textAlign || 'left';
+      this.inlineEditorEl.style.textAlign = layout.align || 'left';
       this.inlineEditorEl.classList.remove('hidden');
       this.requestRender();
       setTimeout(() => {
@@ -2051,6 +2060,7 @@ export class PacketTracerTopologyEngine {
         <button type="button" class="pt-qsb-btn" data-anno-act="font-dec" title="Perkecil Font">A-</button>
         <button type="button" class="pt-qsb-btn" data-anno-act="font-inc" title="Perbesar Font">A+</button>
         <button type="button" class="pt-qsb-btn ${anno.fontWeight === '700' ? 'active' : ''}" data-anno-act="bold" title="Tebal (Bold)">${uiIcon('bold', 12)}</button>
+        <button type="button" class="pt-qsb-btn" data-anno-act="vpos" title="Ubah Letak Label (Atas / Border / Luar / Tengah / Bawah)">Letak</button>
         ${anno.kind === 'zone' ? `<button type="button" class="pt-qsb-btn" data-anno-act="variant" title="Ganti Gaya Zona (Header / Rounded / Dashed / Cloud)">Gaya</button>` : ''}
         <span class="pt-qsb-sep"></span>
         <button type="button" class="pt-qsb-btn" data-anno-act="front" title="Bawa ke Depan">${uiIcon('bring-to-front', 12)}</button>
@@ -2085,6 +2095,23 @@ export class PacketTracerTopologyEngine {
             stateManager.updateTopologyAnnotation?.(cur.id, { fontSize: Math.min(36, (cur.fontSize || 13) + 2) });
           } else if (act === 'bold') {
             stateManager.updateTopologyAnnotation?.(cur.id, { fontWeight: cur.fontWeight === '700' ? '400' : '700' });
+          } else if (act === 'vpos') {
+            const cycleOrder = ['middle', 'top', 'top-border', 'top-outside', 'bottom', 'bottom-border', 'bottom-outside'];
+            const labels = {
+              middle: 'Tengah Kotak',
+              top: 'Dalam Atas (Dekat Border)',
+              'top-border': 'Di Atas Garis Border',
+              'top-outside': 'Luar Atas Kotak',
+              bottom: 'Dalam Bawah',
+              'bottom-border': 'Di Bawah Garis Border',
+              'bottom-outside': 'Luar Bawah Kotak'
+            };
+            const curV = TOPOLOGY_LABEL_V_POSITIONS.includes(cur.textVAlign)
+              ? cur.textVAlign
+              : (cur.kind === 'zone' || cur.kind === 'note' ? 'top' : 'middle');
+            const nextV = cycleOrder[(cycleOrder.indexOf(curV) + 1) % cycleOrder.length];
+            stateManager.updateTopologyAnnotation?.(cur.id, { textVAlign: nextV });
+            this.updateHint(`Letak label: ${labels[nextV] || nextV}`);
           } else if (act === 'variant') {
             const variants = ['header-box', 'rounded', 'dashed', 'cloud', 'pill'];
             const nextV = variants[(variants.indexOf(cur.shapeVariant) + 1) % variants.length];
@@ -2617,7 +2644,7 @@ export class PacketTracerTopologyEngine {
         minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
       });
       annotations.forEach((a) => {
-        const b = getAnnotationBounds(a);
+        const b = getAnnotationFullBounds(a);
         minX = Math.min(minX, b.x); maxX = Math.max(maxX, b.right);
         minY = Math.min(minY, b.y); maxY = Math.max(maxY, b.bottom);
       });
@@ -2646,7 +2673,7 @@ export class PacketTracerTopologyEngine {
       minY = Math.min(minY, p.y - 45); maxY = Math.max(maxY, p.y + 55);
     });
     annotations.forEach((a) => {
-      const b = getAnnotationBounds(a);
+      const b = getAnnotationFullBounds(a);
       minX = Math.min(minX, b.x); maxX = Math.max(maxX, b.right);
       minY = Math.min(minY, b.y); maxY = Math.max(maxY, b.bottom);
     });
@@ -2759,6 +2786,7 @@ export class PacketTracerTopologyEngine {
     const themeTokens = themeManager.getCurrentTokens(isDark ? 'dark' : 'light');
     const canvasConfig = this.getCanvasConfig();
     const isBlueprint = canvasConfig.gridStyle === 'blueprint';
+    const canvasBgColor = resolveAnnotationCanvasBg(canvasConfig, isDark, themeTokens);
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2788,6 +2816,7 @@ export class PacketTracerTopologyEngine {
       isDark,
       isBlueprint,
       themeTokens,
+      canvasBgColor,
       editingId
     });
 
@@ -3009,6 +3038,7 @@ export class PacketTracerTopologyEngine {
       isDark,
       isBlueprint,
       themeTokens,
+      canvasBgColor,
       editingId
     });
 

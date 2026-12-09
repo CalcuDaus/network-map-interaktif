@@ -164,7 +164,10 @@ export class JsonImporterExporter {
               ...a,
               id: sanitize(String(a.id)),
               text: typeof a.text === 'string' ? sanitize(a.text) : '',
-              subtext: typeof a.subtext === 'string' ? sanitize(a.subtext) : ''
+              subtext: typeof a.subtext === 'string' ? sanitize(a.subtext) : '',
+              ...(a.textVAlign ? { textVAlign: sanitize(String(a.textVAlign)) } : {}),
+              ...(Number.isFinite(Number(a.labelOffsetX)) ? { labelOffsetX: Math.max(-240, Math.min(240, Math.round(Number(a.labelOffsetX)))) } : {}),
+              ...(Number.isFinite(Number(a.labelOffsetY)) ? { labelOffsetY: Math.max(-240, Math.min(240, Math.round(Number(a.labelOffsetY)))) } : {})
             }))
         : [];
       return { canvas: cleanCanvas, annotations: cleanAnnotations };

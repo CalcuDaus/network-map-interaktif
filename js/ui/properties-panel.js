@@ -13,6 +13,7 @@ import { NETWORK_ICON_DEFS, getDeviceIconSvg, getDefaultIconForType } from '../d
 import { metersToPixels, calculateCoverageArea, formatCoverageArea } from '../devices/wireless-coverage.js';
 import { showConfirmDialog, showAlertDialog } from './confirm-modal.js';
 import {
+  TOPOLOGY_LABEL_V_POSITIONS,
   TOPOLOGY_SWATCH_COLORS,
   createTopologyAnnotation,
   getAnnotationBounds
@@ -65,6 +66,12 @@ export class PropertiesPanel {
     const dashKey = !Array.isArray(anno.strokeDash) || anno.strokeDash.length === 0
       ? 'solid'
       : (anno.strokeDash[0] <= 3 ? 'dotted' : 'dashed');
+    const activeVAlign = TOPOLOGY_LABEL_V_POSITIONS.includes(anno.textVAlign)
+      ? anno.textVAlign
+      : (anno.kind === 'zone' || anno.kind === 'note' ? 'top' : 'middle');
+    const offsetX = Math.round(Number(anno.labelOffsetX) || 0);
+    const offsetY = Math.round(Number(anno.labelOffsetY) || 0);
+    const hAlign = anno.textAlign || (anno.kind === 'callout' || anno.kind === 'shape' ? 'center' : 'left');
 
     const variantOptions = anno.kind === 'zone'
       ? [
@@ -143,16 +150,41 @@ export class PropertiesPanel {
               <input type="range" id="prop-topo-fontsize" min="9" max="36" step="1" value="${Number(anno.fontSize) || 13}">
             </label>
             <label class="prop-o3d-field">
-              <span>Perataan &amp; Gaya</span>
+              <span>Horizontal &amp; Gaya</span>
               <div class="topo-inspector-chips">
                 <button type="button" class="topo-inspector-chip ${anno.fontWeight === '700' ? 'active' : ''}" id="prop-topo-bold" title="Bold">B</button>
                 <button type="button" class="topo-inspector-chip ${anno.fontStyle === 'italic' ? 'active' : ''}" id="prop-topo-italic" title="Italic"><em>I</em></button>
-                <button type="button" class="topo-inspector-chip ${(anno.textAlign || 'left') === 'left' ? 'active' : ''}" data-topo-align="left">${uiIcon('align-left', 11)}</button>
-                <button type="button" class="topo-inspector-chip ${anno.textAlign === 'center' ? 'active' : ''}" data-topo-align="center">${uiIcon('align-center', 11)}</button>
-                <button type="button" class="topo-inspector-chip ${anno.textAlign === 'right' ? 'active' : ''}" data-topo-align="right">${uiIcon('align-right', 11)}</button>
+                <button type="button" class="topo-inspector-chip ${hAlign === 'left' ? 'active' : ''}" data-topo-align="left" title="Rata Kiri">${uiIcon('align-left', 11)}</button>
+                <button type="button" class="topo-inspector-chip ${hAlign === 'center' ? 'active' : ''}" data-topo-align="center" title="Rata Tengah">${uiIcon('align-center', 11)}</button>
+                <button type="button" class="topo-inspector-chip ${hAlign === 'right' ? 'active' : ''}" data-topo-align="right" title="Rata Kanan">${uiIcon('align-right', 11)}</button>
               </div>
             </label>
           </div>
+
+          <div class="prop-o3d-field" style="margin-top:4px;">
+            <span>Letak Label (Vertikal / Dekat Border)</span>
+            <div class="topo-inspector-chips">
+              <button type="button" class="topo-inspector-chip ${activeVAlign === 'top' ? 'active' : ''}" data-topo-valign="top" title="Di dalam kotak bagian atas dekat border">Dalam Atas</button>
+              <button type="button" class="topo-inspector-chip ${activeVAlign === 'middle' ? 'active' : ''}" data-topo-valign="middle" title="Tengah kotak secara vertikal">Tengah</button>
+              <button type="button" class="topo-inspector-chip ${activeVAlign === 'bottom' ? 'active' : ''}" data-topo-valign="bottom" title="Di dalam kotak bagian bawah dekat border">Dalam Bawah</button>
+              <button type="button" class="topo-inspector-chip ${activeVAlign === 'top-border' ? 'active' : ''}" data-topo-valign="top-border" title="Menempel tepat di garis border atas">Di Border Atas</button>
+              <button type="button" class="topo-inspector-chip ${activeVAlign === 'top-outside' ? 'active' : ''}" data-topo-valign="top-outside" title="Di luar kotak tepat di atas border">Luar Atas</button>
+              <button type="button" class="topo-inspector-chip ${activeVAlign === 'bottom-border' ? 'active' : ''}" data-topo-valign="bottom-border" title="Menempel tepat di garis border bawah">Di Border Bawah</button>
+              <button type="button" class="topo-inspector-chip ${activeVAlign === 'bottom-outside' ? 'active' : ''}" data-topo-valign="bottom-outside" title="Di luar kotak tepat di bawah border">Luar Bawah</button>
+            </div>
+          </div>
+
+          <div class="roomdoc-grid-2" style="margin-top:4px;">
+            <label class="prop-o3d-field">
+              <span>Geser Label X (<span id="prop-topo-lox-val">${offsetX}</span>px)</span>
+              <input type="range" id="prop-topo-lox" min="-150" max="150" step="2" value="${offsetX}">
+            </label>
+            <label class="prop-o3d-field">
+              <span>Geser Label Y (<span id="prop-topo-loy-val">${offsetY}</span>px)</span>
+              <input type="range" id="prop-topo-loy" min="-150" max="150" step="2" value="${offsetY}">
+            </label>
+          </div>
+          <button type="button" id="btn-topo-label-offset-reset" class="btn btn-secondary btn-sm" style="margin-top:2px;${(offsetX !== 0 || offsetY !== 0) ? '' : 'display:none;'}">Reset Geser Label (0, 0)</button>
         </div>
 
         <div class="roomdoc-collision-card">
@@ -289,6 +321,36 @@ export class PropertiesPanel {
         patch({ textAlign: btn.getAttribute('data-topo-align') });
         this.renderTopologyAnnotationForm(stateManager.getTopologyAnnotationById(anno.id));
       });
+    });
+    root.querySelectorAll('[data-topo-valign]')?.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        patch({ textVAlign: btn.getAttribute('data-topo-valign') });
+        this.renderTopologyAnnotationForm(stateManager.getTopologyAnnotationById(anno.id));
+      });
+    });
+    const syncOffsetResetBtn = (ox, oy) => {
+      const resetBtn = root.querySelector('#btn-topo-label-offset-reset');
+      if (resetBtn) resetBtn.style.display = (ox !== 0 || oy !== 0) ? '' : 'none';
+    };
+    root.querySelector('#prop-topo-lox')?.addEventListener('input', (e) => {
+      const val = Math.round(Number(e.target.value) || 0);
+      const lbl = root.querySelector('#prop-topo-lox-val');
+      if (lbl) lbl.textContent = String(val);
+      const oyVal = Math.round(Number(root.querySelector('#prop-topo-loy')?.value) || 0);
+      syncOffsetResetBtn(val, oyVal);
+      patch({ labelOffsetX: val });
+    });
+    root.querySelector('#prop-topo-loy')?.addEventListener('input', (e) => {
+      const val = Math.round(Number(e.target.value) || 0);
+      const lbl = root.querySelector('#prop-topo-loy-val');
+      if (lbl) lbl.textContent = String(val);
+      const oxVal = Math.round(Number(root.querySelector('#prop-topo-lox')?.value) || 0);
+      syncOffsetResetBtn(oxVal, val);
+      patch({ labelOffsetY: val });
+    });
+    root.querySelector('#btn-topo-label-offset-reset')?.addEventListener('click', () => {
+      patch({ labelOffsetX: 0, labelOffsetY: 0 });
+      this.renderTopologyAnnotationForm(stateManager.getTopologyAnnotationById(anno.id));
     });
     root.querySelectorAll('[data-topo-variant]')?.forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2435,15 +2497,33 @@ export class PropertiesPanel {
         return;
       }
       const b = getAnnotationBounds(anno);
+      const curOx = Math.round(Number(anno.labelOffsetX) || 0);
+      const curOy = Math.round(Number(anno.labelOffsetY) || 0);
       [
         ['prop-topo-x', Math.round(b.x)],
         ['prop-topo-y', Math.round(b.y)],
         ['prop-topo-w', Math.round(b.width)],
-        ['prop-topo-h', Math.round(b.height)]
+        ['prop-topo-h', Math.round(b.height)],
+        ['prop-topo-fontsize', Number(anno.fontSize) || 13],
+        ['prop-topo-lox', curOx],
+        ['prop-topo-loy', curOy]
       ].forEach(([id, val]) => {
         const el = panel.querySelector(`#${id}`);
         if (el && document.activeElement !== el) el.value = val;
       });
+      const activeV = TOPOLOGY_LABEL_V_POSITIONS.includes(anno.textVAlign)
+        ? anno.textVAlign
+        : (anno.kind === 'zone' || anno.kind === 'note' ? 'top' : 'middle');
+      panel.querySelectorAll('[data-topo-valign]')?.forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-topo-valign') === activeV);
+      });
+      panel.querySelector('#prop-topo-bold')?.classList.toggle('active', anno.fontWeight === '700');
+      const oxLbl = panel.querySelector('#prop-topo-lox-val');
+      const oyLbl = panel.querySelector('#prop-topo-loy-val');
+      const resetOffBtn = panel.querySelector('#btn-topo-label-offset-reset');
+      if (oxLbl) oxLbl.textContent = String(curOx);
+      if (oyLbl) oyLbl.textContent = String(curOy);
+      if (resetOffBtn) resetOffBtn.style.display = (curOx !== 0 || curOy !== 0) ? '' : 'none';
     });
 
     eventBus.on('device:deleted', ({ deviceId }) => {

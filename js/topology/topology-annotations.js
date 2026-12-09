@@ -5,6 +5,16 @@
 
 import { generateId } from '../utils/helpers.js';
 
+export const TOPOLOGY_LABEL_V_POSITIONS = Object.freeze([
+  'top-outside',
+  'top-border',
+  'top',
+  'middle',
+  'bottom',
+  'bottom-border',
+  'bottom-outside'
+]);
+
 export const TOPOLOGY_SWATCH_COLORS = Object.freeze([
   '#2563eb',
   '#0891b2',
@@ -240,6 +250,12 @@ export function createTopologyAnnotation(presetKey = 'text', overrides = {}) {
     : Math.round(-height * 0.5);
 
   const kind = overrides.kind || preset.kind;
+  const defaultVAlign = kind === 'zone' || kind === 'note' ? 'top' : 'middle';
+  const textVAlign = TOPOLOGY_LABEL_V_POSITIONS.includes(overrides.textVAlign)
+    ? overrides.textVAlign
+    : (TOPOLOGY_LABEL_V_POSITIONS.includes(preset.textVAlign) ? preset.textVAlign : defaultVAlign);
+  const labelOffsetX = Math.max(-240, Math.min(240, Math.round(Number(overrides.labelOffsetX) || 0)));
+  const labelOffsetY = Math.max(-240, Math.min(240, Math.round(Number(overrides.labelOffsetY) || 0)));
   let pointerTarget = overrides.pointerTarget ?? null;
   if (kind === 'callout' && !pointerTarget) {
     pointerTarget = {
@@ -272,6 +288,9 @@ export function createTopologyAnnotation(presetKey = 'text', overrides = {}) {
     fontWeight: overrides.fontWeight || preset.fontWeight,
     fontStyle: overrides.fontStyle || preset.fontStyle || 'normal',
     textAlign: overrides.textAlign || preset.textAlign || 'left',
+    textVAlign,
+    labelOffsetX,
+    labelOffsetY,
     pointerTarget
   };
 }
@@ -421,6 +440,204 @@ export function sortAnnotationsByOrder(annotations = []) {
     .map((entry) => entry.a);
 }
 
+export function resolveAnnotationCanvasBg(canvasConfig = {}, isDark = false, themeTokens = {}) {
+  const gridStyle = canvasConfig?.gridStyle || 'dots';
+  const customBg = String(canvasConfig?.backgroundColor || '').trim();
+  if (customBg) return customBg;
+  if (gridStyle === 'blueprint') return isDark ? '#0a192f' : '#0f294a';
+  return themeTokens.bgPrimary || (isDark ? '#0b1620' : '#e3edf0');
+}
+
+function estimateMonospaceOrSansWidth(str, fontSize) {
+  return String(str ?? '').length * fontSize * 0.56;
+}
+
+function wrapTextWithMeasurer(text, maxWidth, measureFn) {
+  const rawLines = String(text ?? '').split('\n');
+  const out = [];
+  rawLines.forEach((raw) => {
+    if (!raw) {
+      out.push('');
+      return;
+    }
+    const words = raw.split(/\s+/);
+    let line = words[0] || '';
+    for (let i = 1; i < words.length; i++) {
+      const candidate = `${line} ${words[i]}`;
+      if (measureFn(candidate) <= maxWidth) {
+        line = candidate;
+      } else {
+        out.push(line);
+        line = words[i];
+      }
+    }
+    out.push(line);
+  });
+  return out;
+}
+
+/**
+ * Compute unified text anchor, vertical placement (inner top/middle/bottom, border straddle,
+ * or outside top/bottom), custom X/Y offsets, border knockout pill rect, and inline editor rect.
+ */
+export function computeAnnotationTextLayout(anno, ctx = null) {
+  const b = getAnnotationBounds(anno);
+  const fontSize = Math.max(9, Math.min(36, Number(anno?.fontSize) || 13));
+  const subFontSize = Math.max(9.5, fontSize - 2.5);
+  const fontWeight = anno?.fontWeight || '700';
+  const fontStyle = anno?.fontStyle === 'italic' ? 'italic ' : '';
+  const defaultVAlign = anno?.kind === 'zone' || anno?.kind === 'note' ? 'top' : 'middle';
+  const vAlign = TOPOLOGY_LABEL_V_POSITIONS.includes(anno?.textVAlign) ? anno.textVAlign : defaultVAlign;
+  const align = anno?.textAlign || (anno?.kind === 'callout' || anno?.kind === 'shape' ? 'center' : 'left');
+  const offsetX = Math.max(-240, Math.min(240, Math.round(Number(anno?.labelOffsetX) || 0)));
+  const offsetY = Math.max(-240, Math.min(240, Math.round(Number(anno?.labelOffsetY) || 0)));
+
+  const cornerRx = anno?.shapeVariant === 'pill' ? Math.min(24, b.height * 0.45) : (anno?.kind === 'zone' ? 14 : 10);
+  const needsCornerInset = (anno?.shapeVariant === 'pill' || anno?.shapeVariant === 'ellipse')
+    && ['top', 'bottom', 'top-border', 'bottom-border'].includes(vAlign)
+    && align !== 'center';
+  const padX = needsCornerInset
+    ? Math.max(18, Math.min(b.width * 0.25, cornerRx * 0.78))
+    : (anno?.shapeVariant === 'cloud' ? Math.max(16, b.width * 0.14) : 12);
+
+  const isOutsideOrBorder = ['top-outside', 'top-border', 'bottom-border', 'bottom-outside'].includes(vAlign);
+  const maxTextW = Math.max(36, (isOutsideOrBorder ? Math.max(b.width, 160) : b.width - padX * 2));
+  const anchorX = (align === 'center' ? b.cx : (align === 'right' ? b.right - padX : b.x + padX)) + offsetX;
+
+  const measureMain = (str) => {
+    if (ctx) {
+      ctx.font = `${fontStyle}${fontWeight} ${fontSize}px Poppins, sans-serif`;
+      return ctx.measureText(str).width;
+    }
+    return estimateMonospaceOrSansWidth(str, fontSize);
+  };
+  const measureSub = (str) => {
+    if (ctx) {
+      ctx.font = `600 ${subFontSize}px ui-monospace, monospace`;
+      return ctx.measureText(str).width;
+    }
+    return estimateMonospaceOrSansWidth(str, subFontSize);
+  };
+
+  const lines = anno?.kind === 'zone'
+    ? String(anno?.text || '').split('\n')
+    : wrapTextWithMeasurer(anno?.text || '', maxTextW, measureMain);
+  const lineH = Math.round(fontSize * 1.32);
+  const hasSub = Boolean(String(anno?.subtext || '').trim());
+  const subGap = anno?.kind === 'zone' && anno?.shapeVariant === 'header-box' && vAlign === 'top' ? 12 : 3;
+  const subH = hasSub ? Math.round(subFontSize * 1.32) : 0;
+  const totalBlockH = lines.length * lineH + (hasSub ? subGap + subH : 0);
+
+  let baseStartY;
+  if (vAlign === 'top-outside') {
+    baseStartY = b.y - totalBlockH - 8;
+  } else if (vAlign === 'top-border') {
+    baseStartY = b.y - totalBlockH * 0.5;
+  } else if (vAlign === 'bottom-outside') {
+    baseStartY = b.bottom + 8;
+  } else if (vAlign === 'bottom-border') {
+    baseStartY = b.bottom - totalBlockH * 0.5;
+  } else if (vAlign === 'bottom') {
+    const padB = anno?.shapeVariant === 'cloud' ? Math.max(14, b.height * 0.18) : 10;
+    baseStartY = Math.max(b.y + 6, b.bottom - totalBlockH - padB);
+  } else if (vAlign === 'top') {
+    const padT = anno?.kind === 'zone' && anno?.shapeVariant === 'cloud'
+      ? b.height * 0.24
+      : (anno?.kind === 'note' ? 12 : 9);
+    baseStartY = b.y + padT;
+  } else {
+    // 'middle'
+    baseStartY = Math.max(b.y + 6, b.cy - totalBlockH * 0.5);
+  }
+
+  const startY = baseStartY + offsetY;
+  const subY = (anno?.kind === 'zone' && anno?.shapeVariant === 'header-box' && vAlign === 'top' && !offsetY)
+    ? b.y + 38
+    : startY + lines.length * lineH + subGap;
+
+  let maxMeasuredW = 28;
+  lines.forEach((ln) => { maxMeasuredW = Math.max(maxMeasuredW, measureMain(ln)); });
+  if (hasSub) maxMeasuredW = Math.max(maxMeasuredW, measureSub(anno.subtext));
+  maxMeasuredW = Math.min(maxMeasuredW, maxTextW);
+
+  const textLeft = align === 'center'
+    ? anchorX - maxMeasuredW * 0.5
+    : (align === 'right' ? anchorX - maxMeasuredW : anchorX);
+
+  let borderPillRect = null;
+  if (vAlign === 'top-border' || vAlign === 'bottom-border') {
+    borderPillRect = {
+      x: textLeft - 8,
+      y: startY - 3,
+      width: maxMeasuredW + 16,
+      height: Math.max(18, totalBlockH + 6)
+    };
+  }
+
+  const blockLeft = Math.min(textLeft - 8, b.x + 8);
+  const editorW = Math.max(130, Math.min(b.width, maxMeasuredW + 44));
+  const editorLeft = align === 'center'
+    ? anchorX - editorW * 0.5
+    : (align === 'right' ? anchorX - editorW + 8 : anchorX - 8);
+  const editorRect = {
+    x: editorLeft,
+    y: startY - 6,
+    width: Math.max(editorW, Math.min(b.width - 16, 180)),
+    height: Math.max(32, totalBlockH + 14),
+    textRect: { x: textLeft - 8, y: startY - 4, width: maxMeasuredW + 16, height: totalBlockH + 8, blockLeft }
+  };
+
+  return {
+    bounds: b,
+    align,
+    vAlign,
+    offsetX,
+    offsetY,
+    fontSize,
+    subFontSize,
+    fontWeight,
+    fontStyle,
+    maxTextW,
+    anchorX,
+    lines,
+    lineH,
+    subGap,
+    hasSub,
+    totalBlockH,
+    startY,
+    subY,
+    borderPillRect,
+    editorRect
+  };
+}
+
+/**
+ * Full bounding box enclosing the shape box AND any outside/border/offset label or callout pointer.
+ */
+export function getAnnotationFullBounds(anno, ctx = null) {
+  const b = getAnnotationBounds(anno);
+  const layout = computeAnnotationTextLayout(anno, ctx);
+  const tr = layout.editorRect.textRect;
+  let minX = Math.min(b.x, tr.x);
+  let maxX = Math.max(b.right, tr.x + tr.width);
+  let minY = Math.min(b.y, tr.y);
+  let maxY = Math.max(b.bottom, tr.y + tr.height);
+  if (anno?.kind === 'callout' && anno?.pointerTarget && Number.isFinite(Number(anno.pointerTarget.x))) {
+    minX = Math.min(minX, anno.pointerTarget.x - 10);
+    maxX = Math.max(maxX, anno.pointerTarget.x + 10);
+    minY = Math.min(minY, anno.pointerTarget.y - 10);
+    maxY = Math.max(maxY, anno.pointerTarget.y + 10);
+  }
+  return {
+    x: minX,
+    y: minY,
+    right: maxX,
+    bottom: maxY,
+    width: Math.max(b.width, maxX - minX),
+    height: Math.max(b.height, maxY - minY)
+  };
+}
+
 /**
  * Hit-test annotations in reverse visual z-order.
  * @param {Array<Object>} annotations
@@ -450,14 +667,20 @@ export function hitTestAnnotations(annotations, wx, wy, { layer = 'all', padding
       ly = b.cy + rx * Math.sin(rad) + ry * Math.cos(rad);
     }
 
-    if (
-      lx >= b.x - padding
+    const inBody = lx >= b.x - padding
       && lx <= b.right + padding
       && ly >= b.y - padding
-      && ly <= b.bottom + padding
-    ) {
-      return a;
-    }
+      && ly <= b.bottom + padding;
+    if (inBody) return a;
+
+    // Also allow clicking/double-clicking labels placed on the border, outside, or offset
+    const tr = computeAnnotationTextLayout(a).editorRect.textRect;
+    const inLabel = String(a.text || a.subtext || '').trim().length > 0
+      && lx >= tr.x - padding
+      && lx <= tr.x + tr.width + padding
+      && ly >= tr.y - padding
+      && ly <= tr.y + tr.height + padding;
+    if (inLabel) return a;
   }
   return null;
 }
@@ -614,30 +837,6 @@ export function traceCloudPath(ctx, x, y, w, h) {
   ctx.closePath();
 }
 
-function wrapCanvasText(ctx, text, maxWidth) {
-  const rawLines = String(text ?? '').split('\n');
-  const out = [];
-  rawLines.forEach((raw) => {
-    if (!raw) {
-      out.push('');
-      return;
-    }
-    const words = raw.split(/\s+/);
-    let line = words[0] || '';
-    for (let i = 1; i < words.length; i++) {
-      const candidate = `${line} ${words[i]}`;
-      if (ctx.measureText(candidate).width <= maxWidth) {
-        line = candidate;
-      } else {
-        out.push(line);
-        line = words[i];
-      }
-    }
-    out.push(line);
-  });
-  return out;
-}
-
 function drawCalloutArrow(ctx, fromX, fromY, toX, toY, color, width) {
   const angle = Math.atan2(toY - fromY, toX - fromX);
   const headLen = Math.max(8, width * 5.2);
@@ -684,10 +883,13 @@ export function renderTopologyAnnotationsLayer(ctx, annotations, {
   isDark = false,
   isBlueprint = false,
   themeTokens = {},
+  canvasBgColor = '',
   editingId = null
 } = {}) {
   const selectedSet = new Set(Array.isArray(selectedIds) ? selectedIds : []);
   const ordered = sortAnnotationsByOrder(annotations);
+  const resolvedCanvasBg = canvasBgColor
+    || (isBlueprint ? (isDark ? '#0a192f' : '#0f294a') : (themeTokens.bgPrimary || (isDark ? '#0b1620' : '#e3edf0')));
   const defaultText = isBlueprint
     ? '#e0f2fe'
     : (themeTokens.textPrimary || (isDark ? '#e3edf0' : '#0b1620'));
@@ -854,44 +1056,37 @@ export function renderTopologyAnnotationsLayer(ctx, annotations, {
       }
     }
 
-    // 2. Text & Subtext (skip drawing raw text while inline textarea is actively editing this annotation)
+    // 2. Text & Subtext (supports inner top/middle/bottom, border legend pill, outside top/bottom, and fine offsets)
     if (editingId !== anno.id) {
-      const padX = 12;
-      const maxTextW = Math.max(30, b.width - padX * 2);
-      const align = anno.textAlign || (anno.kind === 'callout' || anno.kind === 'shape' ? 'center' : 'left');
-      const anchorX = align === 'center' ? b.cx : (align === 'right' ? b.right - padX : b.x + padX);
+      const layout = computeAnnotationTextLayout(anno, ctx);
+      if (layout.borderPillRect && String(anno.text || anno.subtext || '').trim()) {
+        ctx.save();
+        ctx.fillStyle = resolvedCanvasBg;
+        ctx.beginPath();
+        ctx.roundRect(
+          layout.borderPillRect.x,
+          layout.borderPillRect.y,
+          layout.borderPillRect.width,
+          layout.borderPillRect.height,
+          6
+        );
+        ctx.fill();
+        ctx.restore();
+      }
 
-      ctx.font = `${fontStyle}${fontWeight} ${fontSize}px Poppins, sans-serif`;
+      ctx.font = `${layout.fontStyle}${layout.fontWeight} ${layout.fontSize}px Poppins, sans-serif`;
       ctx.fillStyle = anno.kind === 'zone' && !anno.textColor ? strokeColor : textColor;
-      ctx.textAlign = align;
+      ctx.textAlign = layout.align;
       ctx.textBaseline = 'top';
 
-      if (anno.kind === 'zone') {
-        const titleY = anno.shapeVariant === 'cloud' ? b.y + b.height * 0.24 : b.y + 8;
-        ctx.fillText(anno.text || '', anchorX, titleY, maxTextW);
-        if (anno.subtext) {
-          ctx.font = `600 ${Math.max(9.5, fontSize - 2.5)}px ui-monospace, monospace`;
-          ctx.fillStyle = mutedText;
-          const subY = anno.shapeVariant === 'header-box' ? b.y + 38 : titleY + fontSize + 5;
-          ctx.fillText(anno.subtext, anchorX, subY, maxTextW);
-        }
-      } else {
-        const lines = wrapCanvasText(ctx, anno.text || '', maxTextW);
-        const lineH = Math.round(fontSize * 1.32);
-        const subH = anno.subtext ? Math.round(Math.max(10, fontSize - 2) * 1.35) : 0;
-        const totalBlockH = lines.length * lineH + (anno.subtext ? subH + 2 : 0);
-        let startY = anno.kind === 'note'
-          ? b.y + 12
-          : Math.max(b.y + 6, b.cy - totalBlockH * 0.5);
+      layout.lines.forEach((line, idx) => {
+        ctx.fillText(line, layout.anchorX, layout.startY + idx * layout.lineH, layout.maxTextW);
+      });
 
-        lines.forEach((line, idx) => {
-          ctx.fillText(line, anchorX, startY + idx * lineH, maxTextW);
-        });
-        if (anno.subtext) {
-          ctx.font = `600 ${Math.max(9.5, fontSize - 2.5)}px ui-monospace, monospace`;
-          ctx.fillStyle = mutedText;
-          ctx.fillText(anno.subtext, anchorX, startY + lines.length * lineH + 2, maxTextW);
-        }
+      if (layout.hasSub) {
+        ctx.font = `600 ${layout.subFontSize}px ui-monospace, monospace`;
+        ctx.fillStyle = mutedText;
+        ctx.fillText(anno.subtext, layout.anchorX, layout.subY, layout.maxTextW);
       }
     }
 
