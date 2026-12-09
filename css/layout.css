@@ -2118,3 +2118,86 @@ body.workspace-fullscreen .session-guard-banner {
     gap: 6px;
   }
 }
+
+/* ============================================================================
+   Mobile Top Navbar Minimize/Hide & Expanded Sidebar Device Panel Overrides
+   ============================================================================ */
+.mob-hide-navbar-btn {
+  display: none;
+  flex-shrink: 0;
+}
+
+body.is-mobile-touch .mob-hide-navbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: sticky;
+  right: 0;
+  z-index: 6;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  box-shadow: -8px 0 12px -4px rgba(0, 0, 0, 0.16);
+}
+
+@media (max-width: 1024px) {
+  .mob-hide-navbar-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    position: sticky;
+    right: 0;
+    z-index: 6;
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    box-shadow: -8px 0 12px -4px rgba(0, 0, 0, 0.16);
+  }
+}
+
+body.mobile-dock-minimized #app-toolbar,
+body.is-mobile-touch.mobile-dock-minimized #app-toolbar,
+body.workspace-fullscreen.is-mobile-touch.mobile-dock-minimized #app-toolbar {
+  display: none !important;
+}
+
+body.mobile-dock-minimized #session-guard-banner {
+  display: none !important;
+}
+
+body.mobile-dock-minimized #workspace,
+body.is-mobile-touch.mobile-dock-minimized #workspace,
+body.workspace-fullscreen.is-mobile-touch.mobile-dock-minimized #workspace {
+  height: 100vh !important;
+  height: 100dvh !important;
+  flex: 1 1 auto !important;
+}
+
+body.mobile-dock-minimized #hud-3d-controls,
+body.is-mobile-touch.mobile-dock-minimized #hud-3d-controls,
+body.is-mobile-touch.workspace-fullscreen.mobile-dock-minimized #hud-3d-controls {
+  max-width: calc(100vw - 108px) !important;
+}
+
+/* Give Right Sidebar slightly wider comfortable room when showing embedded Terminal / Config / Desktop */
+@media (min-width: 901px) {
+  .sidebar-right.is-pt-device-active:not(.collapsed) {
+    width: min(410px, 38vw);
+    min-width: 340px;
+  }
+}
+
+body.workspace-fullscreen.is-mobile-touch .sidebar-right.is-pt-device-active:not(.collapsed) {
+  width: min(390px, 88vw) !important;
+  min-width: min(290px, 84vw) !important;
+}
+
+@media (max-width: 900px) {
+  #workspace .sidebar-left:not(.collapsed),
+  #workspace .sidebar-right:not(.collapsed) {
+    z-index: 95;
+  }
+
+  #workspace .sidebar-right.is-pt-device-active:not(.collapsed) {
+    width: min(390px, 88vw);
+    max-width: 90vw;
+  }
+}

@@ -213,21 +213,9 @@
   cursor: not-allowed;
 }
 
-/* Quick Action Pill above/below selected Node */
+/* Legacy center-bottom quickbar is retired — actions now live inside .sidebar-right (#topo-sidebar-device-tools) */
 .pt-node-quickbar {
-  position: absolute;
-  bottom: 58px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 34;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-radius: 10px;
-  background: var(--bg-secondary, #d4e3e8);
-  border: 1px solid var(--border-color, #9ab7c1);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+  display: none !important;
 }
 
 .pt-node-quickbar.hidden {
@@ -338,16 +326,25 @@
   padding: 12px 16px;
   border-bottom: 1px solid var(--border-color, #9ab7c1);
   background: var(--bg-tertiary, #c4d7df);
+  flex-shrink: 0;
 }
 
 .pt-dw-tabs {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 6px;
   padding: 8px 16px 0 16px;
+  min-height: 38px;
+  flex-shrink: 0;
   border-bottom: 1px solid var(--border-color, #9ab7c1);
   background: var(--bg-primary, #e3edf0);
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.pt-dw-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .pt-dw-tab {
@@ -357,6 +354,9 @@
   padding: 7px 12px;
   font-size: 12px;
   font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  flex-shrink: 0;
   border: 1px solid transparent;
   border-bottom: none;
   border-radius: 8px 8px 0 0;
@@ -2283,4 +2283,221 @@ body.is-mobile-touch .pt-topo-dock .pt-topo-divider {
     top: 52px !important;
     max-height: 64vh;
   }
+}
+
+/* ==========================================================================
+   Docked Right-Sidebar Topology Device Tools & Embedded PtDeviceWindow
+   ========================================================================== */
+.topo-sidebar-device-tools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-tertiary);
+  overflow-x: auto;
+  overflow-y: hidden;
+  flex-shrink: 0;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.topo-sidebar-device-tools::-webkit-scrollbar {
+  display: none;
+}
+
+.topo-sidebar-device-tools.hidden {
+  display: none !important;
+}
+
+.topo-sb-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.topo-sb-tool-btn:hover {
+  border-color: var(--accent-blue);
+  background: var(--bg-hover, var(--bg-secondary));
+}
+
+.topo-sb-tool-btn.active {
+  background: var(--accent-blue);
+  border-color: var(--accent-blue);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+}
+
+.topo-sb-tool-btn.is-power-on {
+  border-color: rgba(34, 197, 94, 0.45);
+  color: var(--status-online, #16a34a);
+}
+
+.topo-sb-tool-btn.is-power-off {
+  border-color: rgba(239, 68, 68, 0.45);
+  color: var(--status-offline, #dc2626);
+}
+
+.pt-sidebar-device-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pt-sidebar-device-panel.hidden {
+  display: none !important;
+}
+
+.sidebar-right.is-pt-device-active .sidebar-content {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.pt-device-window.is-sidebar-embedded {
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  max-height: none;
+  flex: 1 1 auto;
+  min-height: 0;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+  background: var(--bg-secondary);
+}
+
+.pt-device-window.is-sidebar-embedded.pt-phone-window {
+  background: var(--bg-secondary);
+}
+
+.pt-dw-header.is-sidebar-header {
+  padding: 8px 10px;
+  gap: 6px;
+  background: var(--bg-primary);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.pt-dw-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.pt-dw-back-btn:hover {
+  border-color: var(--accent-blue);
+  background: var(--bg-hover, var(--bg-tertiary));
+}
+
+.pt-device-window.is-sidebar-embedded .pt-dw-body {
+  padding: 10px;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.pt-device-window.is-sidebar-embedded .pt-dw-card {
+  padding: 10px;
+  gap: 8px;
+}
+
+.pt-device-window.is-sidebar-embedded .pt-dw-grid {
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.pt-device-window.is-sidebar-embedded .pt-desktop-launcher {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.pt-device-window.is-sidebar-embedded .pt-desktop-app-btn {
+  padding: 8px 6px;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.pt-device-window.is-sidebar-embedded .pt-terminal-titlebar {
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  gap: 6px;
+}
+
+.pt-device-window.is-sidebar-embedded .pt-terminal-screen {
+  height: 220px;
+  min-height: 160px;
+  max-height: 52vh;
+  padding: 9px 10px 12px;
+  font-size: 11.5px;
+}
+
+.pt-phone-stage.is-sidebar-embedded {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  padding: 8px;
+  overflow-y: auto;
+  align-items: flex-start;
+  justify-content: center;
+  -webkit-overflow-scrolling: touch;
+}
+
+.pt-phone-stage.is-sidebar-embedded .pt-phone-chassis {
+  width: 100%;
+  max-width: 296px;
+  height: auto;
+  min-height: 440px;
+  border-radius: 26px;
+  padding: 7px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+}
+
+.pt-phone-stage.is-sidebar-embedded .pt-phone-bezel {
+  border-radius: 21px;
+}
+
+.pt-phone-stage.is-sidebar-embedded .pt-phone-lcd {
+  border-radius: 18px;
+}
+
+.pt-phone-stage.is-sidebar-embedded .pt-phone-hw-power-tag {
+  display: none;
+}
+
+/* Prevent top-right mobile navbar restore pill from overlapping Topology dock */
+body.mobile-dock-minimized .pt-topo-dock {
+  left: 8px;
+  right: auto;
+  transform: none;
+  max-width: calc(100% - 104px);
 }

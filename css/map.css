@@ -1771,28 +1771,37 @@ body.is-mobile-touch .hud-3d-avatar-bar .avatar-bar-nearest {
 
 .mob-show-dock-tab {
   position: absolute;
-  top: 6px;
-  right: 10px;
+  top: 8px;
+  right: 8px;
   z-index: 69;
-  height: 24px;
-  padding: 0 9px;
+  height: 28px;
+  padding: 0 11px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.72);
-  color: #e3edf0;
-  border: 1px solid rgba(227, 237, 240, 0.55);
-  font-size: 10.5px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+  font-size: 11px;
   font-weight: 700;
   display: none;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   cursor: pointer;
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(6px);
   pointer-events: auto;
   touch-action: manipulation;
+  transition: transform 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
 }
 
+.mob-show-dock-tab:hover,
+.mob-show-dock-tab:active {
+  border-color: var(--accent-blue);
+  background: var(--bg-primary);
+}
+
+body.mobile-dock-minimized #btn-mob-show-dock:not(.hidden),
 body.is-mobile-touch.mobile-dock-minimized #btn-mob-show-dock:not(.hidden) {
-  display: none !important;
+  display: inline-flex !important;
 }
 
 .avatar-compact-nearest {

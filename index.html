@@ -25,10 +25,10 @@
 
   <!-- Core Stylesheets -->
   <link rel="stylesheet" href="css/main.css?v=20261123-buildiso-v36">
-  <link rel="stylesheet" href="css/layout.css?v=20261203-mob-nav-scroll">
+  <link rel="stylesheet" href="css/layout.css?v=20261209-mob-ux">
   <link rel="stylesheet" href="css/components.css?v=20261207-topo-custom">
-  <link rel="stylesheet" href="css/map.css?v=20261203-ultra-perf">
-  <link rel="stylesheet" href="css/topology.css?v=20261207-topo-custom">
+  <link rel="stylesheet" href="css/map.css?v=20261209-mob-ux">
+  <link rel="stylesheet" href="css/topology.css?v=20261209-mob-ux">
 
   <!-- Vendor Libraries (Offline-First with CDN fallback) -->
   <script src="assets/vendor/konva.min.js"></script>
@@ -577,6 +577,13 @@
           <i data-lucide="maximize-2" style="width: 15px; height: 15px;"></i>
         </button>
       </div>
+
+      <!-- Mobile-only sticky Top Navbar Minimize / Hide Button -->
+      <button type="button" id="btn-mob-hide-navbar" class="btn btn-icon mob-hide-navbar-btn"
+        title="Sembunyikan Navbar Atas (Area Kerja Lebih Luas)" aria-label="Sembunyikan Navbar Atas"
+        aria-expanded="true">
+        <i data-lucide="chevron-up" style="width: 15px; height: 15px;"></i>
+      </button>
     </header>
 
     <!-- ====================================================================
@@ -1285,6 +1292,10 @@
           </div>
         </div>
 
+        <!-- Topology Mode Docked Device Quick Tools (Terminal, Config, Services, Physical, Desktop / Smartphone) -->
+        <div id="topo-sidebar-device-tools" class="topo-sidebar-device-tools hidden" style="display: none;"
+          role="toolbar" aria-label="Menu Perangkat Topologi"></div>
+
         <div class="sidebar-content">
           <!-- Docked Edit Bangunan 3D Placement Controls (Inside Properti Sidebar, Visible Only in 'build' 3D Mode) -->
           <div id="hud-3d-build-studio" class="hud-3d-build-studio is-sidebar-docked hidden" style="display: none;"
@@ -1346,6 +1357,9 @@
 
           <!-- Tab 1: Properties Panel Component Container -->
           <div id="properties-panel-container" data-right-tab-panel="properties"></div>
+          <!-- Tab 1B: Embedded Topology Device Panel (Terminal / Config / Services / Physical / Desktop / Smartphone) -->
+          <div id="pt-sidebar-device-panel" class="pt-sidebar-device-panel hidden" style="display: none;"
+            aria-label="Panel Interaktif Perangkat"></div>
           <!-- Tab 2: Photoshop-Style Device Layers Container -->
           <div id="device-layers-panel-container" data-right-tab-panel="layers" style="display: none;"></div>
         </div>
@@ -1410,7 +1424,7 @@
   <div id="mobile-dropdown-backdrop" class="mobile-dropdown-backdrop" aria-hidden="true"></div>
 
   <!-- Application Bootstrap (Bundled for file:// and http:// compatibility) -->
-  <script src="js/bundle.js?v=20261209-label-pos"></script>
+  <script src="js/bundle.js?v=20261209-mob-ux"></script>
 </body>
 
 </html>

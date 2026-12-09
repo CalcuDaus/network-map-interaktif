@@ -1511,10 +1511,10 @@ export class PacketTracerTopologyEngine {
         return;
       }
 
-      // Device double-click still opens Cisco Packet Tracer CLI/Config Window
+      // Device double-click opens Terminal/Config directly in Right Sidebar (or modal fallback)
       const hitDev = this.getNodeAtWorldPos(world.x, world.y);
       if (hitDev) {
-        this.ptDeviceWindow?.show?.(hitDev.id);
+        this.openDevicePanelInSidebar(hitDev.id);
         return;
       }
 
@@ -1914,6 +1914,41 @@ export class PacketTracerTopologyEngine {
     eventBus.on('theme:changed', () => {
       if (this.isActive) {
         this.requestRender();
+      }
+    });
+    eventBus.on('pt-device-window:state-changed', (st) => {
+      if (!this.isActive) return;
+      const openInSidebar = Boolean(st?.isOpen && st?.mountMode === 'sidebar');
+      if (!openInSidebar) {
+        this._setSidebarDevicePanelVisible(false);
+      }
+      this._syncNodeQuickBar(this._getSingleSelectedDevice());
+    });
+    eventBus.on('sidebar-right:tab-changed', ({ tab, closeDevicePanel } = {}) => {
+      if (!this.isActive) return;
+      if (tab === 'layers') {
+        const toolsEl = typeof document !== 'undefined' ? document.getElementById('topo-sidebar-device-tools') : null;
+        if (toolsEl) {
+          toolsEl.classList.add('hidden');
+          toolsEl.style.display = 'none';
+        }
+        return;
+      }
+      if (tab === 'properties') {
+        if (closeDevicePanel && this.ptDeviceWindow?.isOpenInSidebar?.()) {
+          this.closeDevicePanelInSidebar();
+        } else if (this.ptDeviceWindow?.isOpenInSidebar?.()) {
+          this._setSidebarDevicePanelVisible(true);
+        }
+        this._syncNodeQuickBar(this._getSingleSelectedDevice());
+      }
+    });
+    eventBus.on('workspace:changed', ({ workspaceMode } = {}) => {
+      if (workspaceMode === 'build') {
+        this.closeDevicePanelInSidebar();
+        this._syncNodeQuickBar(null);
+      } else if (this.isActive) {
+        this._syncNodeQuickBar(this._getSingleSelectedDevice());
       }
     });
   }
@@ -2371,33 +2406,172 @@ export class PacketTracerTopologyEngine {
     this.portPopupEl?.classList?.add('hidden');
   }
 
+  _getSingleSelectedDevice() {
+    const selIds = this.deviceManager?.getSelectedDeviceIds?.() || [];
+    const selAnnos = stateManager.getSelectedTopologyAnnotationIds?.() || [];
+    if (selIds.length === 1 && selAnnos.length === 0) {
+      return this.deviceManager?.getDeviceById?.(selIds[0]) || null;
+    }
+    return null;
+  }
+
+  _isRightSidebarLayersTabActive() {
+    if (typeof document === 'undefined') return false;
+    return Boolean(document.getElementById('tab-btn-layers')?.classList?.contains('active'));
+  }
+
+  _setSidebarDevicePanelVisible(visible) {
+    if (typeof document === 'undefined') return;
+    const isVisible = Boolean(visible);
+    const propsEl = document.getElementById('properties-panel-container');
+    const panelEl = document.getElementById('pt-sidebar-device-panel');
+    const sidebarRight = document.querySelector('.sidebar-right');
+    const layersActive = this._isRightSidebarLayersTabActive();
+
+    if (panelEl) {
+      panelEl.classList.toggle('hidden', !isVisible);
+      panelEl.style.display = isVisible && !layersActive ? 'flex' : 'none';
+    }
+    if (propsEl) {
+      if (layersActive) {
+        propsEl.style.display = 'none';
+      } else {
+        propsEl.style.display = isVisible ? 'none' : 'block';
+      }
+    }
+    if (sidebarRight) {
+      sidebarRight.classList.toggle('is-pt-device-active', isVisible && !layersActive);
+    }
+  }
+
+  openDevicePanelInSidebar(deviceId, preferredTab = null) {
+    if (stateManager.getWorkspaceMode?.() === 'build') return false;
+    const dev = this.deviceManager?.getDeviceById?.(deviceId);
+    if (!dev || !this.ptDeviceWindow) return false;
+
+    const panelEl = typeof document !== 'undefined'
+      ? document.getElementById('pt-sidebar-device-panel')
+      : null;
+
+    if (!panelEl || typeof this.ptDeviceWindow.showInSidebar !== 'function') {
+      return Boolean(this.ptDeviceWindow.show?.(dev.id, preferredTab));
+    }
+
+    if (typeof document !== 'undefined' && document.body.classList.contains('is-mobile-touch')) {
+      stateManager.toggleSidebar('left', false);
+    }
+    if (!stateManager.getState().ui.rightSidebarOpen) {
+      stateManager.toggleSidebar('right', true);
+    }
+
+    const opened = this.ptDeviceWindow.showInSidebar(dev.id, preferredTab, panelEl, {
+      onClose: () => {
+        this._setSidebarDevicePanelVisible(false);
+        this._syncNodeQuickBar(this._getSingleSelectedDevice());
+      }
+    });
+
+    if (opened) {
+      this._setSidebarDevicePanelVisible(true);
+      eventBus.emit('sidebar-right:switch-tab', { tab: 'properties', preserveDevicePanel: true });
+      this._syncNodeQuickBar(dev);
+    }
+    return Boolean(opened);
+  }
+
+  closeDevicePanelInSidebar() {
+    if (this.ptDeviceWindow?.isOpenInSidebar?.()) {
+      this.ptDeviceWindow.hideSidebar();
+    }
+    this._setSidebarDevicePanelVisible(false);
+    this._syncNodeQuickBar(this._getSingleSelectedDevice());
+  }
+
   _syncNodeQuickBar(dev) {
-    if (!this.nodeQuickBarEl) return;
-    if (!dev || !this.isActive) {
+    // Always keep the legacy center-bottom floating pill hidden so it never blocks devices on mobile/desktop
+    if (this.nodeQuickBarEl) {
       this.nodeQuickBarEl.classList.add('hidden');
+      this.nodeQuickBarEl.innerHTML = '';
+    }
+
+    const toolsEl = typeof document !== 'undefined'
+      ? document.getElementById('topo-sidebar-device-tools')
+      : null;
+    if (!toolsEl) return;
+
+    const inBuild = stateManager.getWorkspaceMode?.() === 'build';
+    if (!dev || !this.isActive || inBuild) {
+      toolsEl.classList.add('hidden');
+      toolsEl.style.display = 'none';
+      toolsEl.innerHTML = '';
+      if (this.ptDeviceWindow?.isOpenInSidebar?.()) {
+        this.ptDeviceWindow.hideSidebar({ silent: true });
+        this._setSidebarDevicePanelVisible(false);
+      }
       return;
     }
-    this.nodeQuickBarEl.classList.remove('hidden');
+
+    if (this._isRightSidebarLayersTabActive()) {
+      toolsEl.classList.add('hidden');
+      toolsEl.style.display = 'none';
+      return;
+    }
+
+    // If embedded device view is open and user clicked a different device, follow the new selection seamlessly
+    if (this.ptDeviceWindow?.isOpenInSidebar?.() && this.ptDeviceWindow.activeDeviceId !== dev.id) {
+      const keepTab = this.ptDeviceWindow.activeTab === 'phone' ? null : this.ptDeviceWindow.activeTab;
+      const panelEl = document.getElementById('pt-sidebar-device-panel');
+      this.ptDeviceWindow.showInSidebar(dev.id, keepTab, panelEl, {
+        onClose: () => {
+          this._setSidebarDevicePanelVisible(false);
+          this._syncNodeQuickBar(this._getSingleSelectedDevice());
+        }
+      });
+      this._setSidebarDevicePanelVisible(true);
+    }
+
+    toolsEl.classList.remove('hidden');
+    toolsEl.style.display = 'flex';
+
+    const ptState = this.ptDeviceWindow?.getActiveViewState?.() || {};
+    const isEmbeddedForDev = Boolean(
+      ptState.isOpen &&
+      ptState.mountMode === 'sidebar' &&
+      ptState.deviceId === dev.id
+    );
+    const activeTab = isEmbeddedForDev ? ptState.activeTab : null;
+    const activePhoneScreen = isEmbeddedForDev ? (ptState.phoneScreen || 'home') : null;
 
     const devType = String(dev.type || '').toLowerCase();
     if (devType === 'smartphone' || dev.slotId === 'pt-smartphone') {
       const isOnline = dev.status !== 'offline';
-      this.nodeQuickBarEl.innerHTML = `
-        <span class="pt-node-quick-title" title="${escapeHtml(dev.name)}">${escapeHtml(dev.name)}</span>
-        <button type="button" class="pt-topo-btn" data-pt-phone-screen="home">${uiIcon('smartphone', 12)} <span>Layar HP</span></button>
-        <button type="button" class="pt-topo-btn" data-pt-phone-screen="settings">${uiIcon('wifi', 12)} <span>Setelan IP</span></button>
-        <button type="button" class="pt-topo-btn" data-pt-phone-screen="browser">${uiIcon('globe', 12)} <span>Browser</span></button>
-        <button type="button" class="pt-topo-btn ${isOnline ? 'active' : ''}" data-pt-phone-power="toggle" title="${isOnline ? 'Matikan Daya Smartphone' : 'Nyalakan Daya Smartphone'}">
-          ${uiIcon('power', 12)} <span>${isOnline ? 'Power ON' : 'Power OFF'}</span>
+      toolsEl.innerHTML = `
+        <button type="button" class="topo-sb-tool-btn ${!isEmbeddedForDev ? 'active' : ''}" data-pt-sidebar-props="1" title="Kembali ke Properti Perangkat">
+          ${uiIcon('sliders', 12)} <span>Properti</span>
+        </button>
+        <button type="button" class="topo-sb-tool-btn ${activePhoneScreen === 'home' ? 'active' : ''}" data-pt-phone-screen="home">
+          ${uiIcon('smartphone', 12)} <span>Layar HP</span>
+        </button>
+        <button type="button" class="topo-sb-tool-btn ${activePhoneScreen === 'settings' ? 'active' : ''}" data-pt-phone-screen="settings">
+          ${uiIcon('wifi', 12)} <span>Setelan IP</span>
+        </button>
+        <button type="button" class="topo-sb-tool-btn ${activePhoneScreen === 'browser' ? 'active' : ''}" data-pt-phone-screen="browser">
+          ${uiIcon('globe', 12)} <span>Browser</span>
+        </button>
+        <button type="button" class="topo-sb-tool-btn ${isOnline ? 'is-power-on' : 'is-power-off'}" data-pt-phone-power="toggle" title="${isOnline ? 'Matikan Daya Smartphone' : 'Nyalakan Daya Smartphone'}">
+          ${uiIcon('power', 12)} <span>${isOnline ? 'ON' : 'OFF'}</span>
         </button>
       `;
 
-      this.nodeQuickBarEl.querySelectorAll('[data-pt-phone-screen]')?.forEach((btn) => {
+      toolsEl.querySelector('[data-pt-sidebar-props]')?.addEventListener('click', () => {
+        this.closeDevicePanelInSidebar();
+      });
+      toolsEl.querySelectorAll('[data-pt-phone-screen]')?.forEach((btn) => {
         btn.addEventListener('click', () => {
-          this.ptDeviceWindow?.show?.(dev.id, btn.getAttribute('data-pt-phone-screen'));
+          this.openDevicePanelInSidebar(dev.id, btn.getAttribute('data-pt-phone-screen'));
         });
       });
-      this.nodeQuickBarEl.querySelector('[data-pt-phone-power]')?.addEventListener('click', () => {
+      toolsEl.querySelector('[data-pt-phone-power]')?.addEventListener('click', () => {
         const latest = this.deviceManager?.getDeviceById?.(dev.id) || dev;
         const nextStatus = latest.status === 'offline' ? 'online' : 'offline';
         this.deviceManager?.updateDevice?.(dev.id, { status: nextStatus });
@@ -2407,22 +2581,40 @@ export class PacketTracerTopologyEngine {
       return;
     }
 
-    this.nodeQuickBarEl.innerHTML = `
-      <span class="pt-node-quick-title" title="${escapeHtml(dev.name)}">${escapeHtml(dev.name)}</span>
-      <button type="button" class="pt-topo-btn" data-pt-quick-tab="cli">${uiIcon('terminal', 12)} <span>Terminal</span></button>
-      <button type="button" class="pt-topo-btn" data-pt-quick-tab="config">${uiIcon('sliders', 12)} <span>Config</span></button>
-      ${['server', 'isp', 'cloud'].includes(devType) || dev.slotId === 'pt-server'
-        ? `<button type="button" class="pt-topo-btn" data-pt-quick-tab="services">${uiIcon('server', 12)} <span>Services</span></button>`
-        : ''}
-      <button type="button" class="pt-topo-btn" data-pt-quick-tab="physical">${uiIcon('cpu', 12)} <span>Physical</span></button>
-      ${['pc', 'computer', 'laptop', 'server', 'nvr'].includes(devType)
-        ? `<button type="button" class="pt-topo-btn" data-pt-quick-tab="desktop">${uiIcon('monitor', 12)} <span>Desktop</span></button>`
-        : ''}
+    const hasServices = ['server', 'isp', 'cloud'].includes(devType) || dev.slotId === 'pt-server';
+    const hasDesktop = ['pc', 'computer', 'workstation', 'laptop', 'server', 'nvr'].includes(devType);
+
+    toolsEl.innerHTML = `
+      <button type="button" class="topo-sb-tool-btn ${!isEmbeddedForDev ? 'active' : ''}" data-pt-sidebar-props="1" title="Kembali ke Properti Perangkat">
+        ${uiIcon('sliders', 12)} <span>Properti</span>
+      </button>
+      <button type="button" class="topo-sb-tool-btn ${activeTab === 'cli' ? 'active' : ''}" data-pt-quick-tab="cli">
+        ${uiIcon('terminal', 12)} <span>Terminal</span>
+      </button>
+      <button type="button" class="topo-sb-tool-btn ${activeTab === 'config' ? 'active' : ''}" data-pt-quick-tab="config">
+        ${uiIcon('settings', 12)} <span>Config</span>
+      </button>
+      ${hasServices ? `
+        <button type="button" class="topo-sb-tool-btn ${activeTab === 'services' ? 'active' : ''}" data-pt-quick-tab="services">
+          ${uiIcon('server', 12)} <span>Services</span>
+        </button>
+      ` : ''}
+      <button type="button" class="topo-sb-tool-btn ${activeTab === 'physical' ? 'active' : ''}" data-pt-quick-tab="physical">
+        ${uiIcon('cpu', 12)} <span>Physical</span>
+      </button>
+      ${hasDesktop ? `
+        <button type="button" class="topo-sb-tool-btn ${activeTab === 'desktop' ? 'active' : ''}" data-pt-quick-tab="desktop">
+          ${uiIcon('monitor', 12)} <span>Desktop</span>
+        </button>
+      ` : ''}
     `;
 
-    this.nodeQuickBarEl.querySelectorAll('[data-pt-quick-tab]')?.forEach((btn) => {
+    toolsEl.querySelector('[data-pt-sidebar-props]')?.addEventListener('click', () => {
+      this.closeDevicePanelInSidebar();
+    });
+    toolsEl.querySelectorAll('[data-pt-quick-tab]')?.forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.ptDeviceWindow?.show?.(dev.id, btn.getAttribute('data-pt-quick-tab'));
+        this.openDevicePanelInSidebar(dev.id, btn.getAttribute('data-pt-quick-tab'));
       });
     });
   }
@@ -2750,6 +2942,16 @@ export class PacketTracerTopologyEngine {
     this.closeInlineEditor(false);
     this.nodeQuickBarEl?.classList?.add('hidden');
     this.quickStyleBarEl?.classList?.add('hidden');
+    if (this.ptDeviceWindow?.isOpenInSidebar?.()) {
+      this.ptDeviceWindow.hideSidebar({ silent: true });
+    }
+    this._setSidebarDevicePanelVisible(false);
+    const toolsEl = typeof document !== 'undefined' ? document.getElementById('topo-sidebar-device-tools') : null;
+    if (toolsEl) {
+      toolsEl.classList.add('hidden');
+      toolsEl.style.display = 'none';
+      toolsEl.innerHTML = '';
+    }
     if (this._animFrameId) {
       cancelAnimationFrame(this._animFrameId);
       this._animFrameId = null;

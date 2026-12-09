@@ -55,14 +55,14 @@ export class DeviceLayersPanel {
       btn.addEventListener('click', () => {
         const targetTab = btn.getAttribute('data-right-tab');
         if (targetTab) {
-          this.switchTab(targetTab);
+          this.switchTab(targetTab, { explicitClick: true });
         }
       });
     });
 
-    eventBus.on('sidebar-right:switch-tab', ({ tab, deviceId }) => {
+    eventBus.on('sidebar-right:switch-tab', ({ tab, deviceId, preserveDevicePanel = false } = {}) => {
       if (tab) {
-        this.switchTab(tab);
+        this.switchTab(tab, { preserveDevicePanel });
       }
       if (deviceId && tab === 'layers') {
         requestAnimationFrame(() => {
@@ -76,8 +76,9 @@ export class DeviceLayersPanel {
   /**
    * Switch between 'properties' and 'layers' tab in the right sidebar
    * @param {'properties'|'layers'} tabName
+   * @param {{ preserveDevicePanel?: boolean, explicitClick?: boolean }} [options={}]
    */
-  switchTab(tabName) {
+  switchTab(tabName, { preserveDevicePanel = false, explicitClick = false } = {}) {
     if (tabName === 'layers' && stateManager.getWorkspaceMode?.() === 'build') {
       tabName = 'properties';
     }
@@ -95,15 +96,38 @@ export class DeviceLayersPanel {
       btn.setAttribute('aria-selected', isMatch ? 'true' : 'false');
     });
 
+    const embeddedPanel = document.getElementById('pt-sidebar-device-panel');
+    const isEmbeddedActive = Boolean(
+      preserveDevicePanel &&
+      tabName === 'properties' &&
+      embeddedPanel &&
+      !embeddedPanel.classList.contains('hidden')
+    );
+
     const panels = document.querySelectorAll('[data-right-tab-panel]');
     panels.forEach((panel) => {
-      const isMatch = panel.getAttribute('data-right-tab-panel') === tabName;
+      const panelKey = panel.getAttribute('data-right-tab-panel');
+      if (panelKey === 'properties' && isEmbeddedActive) {
+        panel.style.display = 'none';
+        return;
+      }
+      const isMatch = panelKey === tabName;
       panel.style.display = isMatch ? 'block' : 'none';
     });
 
     if (tabName === 'layers') {
+      if (embeddedPanel) {
+        embeddedPanel.style.display = 'none';
+      }
+      document.querySelector('.sidebar-right')?.classList?.remove('is-pt-device-active');
       this.renderLayerList();
     }
+
+    eventBus.emit('sidebar-right:tab-changed', {
+      tab: tabName,
+      closeDevicePanel: Boolean(tabName === 'properties' && explicitClick && !preserveDevicePanel),
+      preserveDevicePanel: Boolean(preserveDevicePanel)
+    });
   }
 
   /**

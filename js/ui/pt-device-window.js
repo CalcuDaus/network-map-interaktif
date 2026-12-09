@@ -48,12 +48,88 @@ export class PtDeviceWindow {
     this.desktopApp = 'ipconfig'; // 'ipconfig' | 'browser' | 'wireless' | 'cmd' | 'ping'
     this._phoneStateByDevice = new Map(); // deviceId -> { screen, url, lastWebRes, lastPingRes, dhcpStatus, toast }
     this.isOpen = false;
+    this.mountMode = 'modal'; // 'modal' | 'sidebar'
+    this.sidebarMountEl = null;
+    this._sidebarCallbacks = null;
     this.backdropEl = null;
 
     if (typeof document !== 'undefined' && document.body) {
       this._createDOM();
       this._bindGlobalEvents();
     }
+  }
+
+  _getHostRoot() {
+    if (this.mountMode === 'sidebar' && this.sidebarMountEl) {
+      return this.sidebarMountEl;
+    }
+    return this.backdropEl;
+  }
+
+  isOpenInSidebar() {
+    return Boolean(this.isOpen && this.mountMode === 'sidebar');
+  }
+
+  getActiveViewState() {
+    const dev = this.activeDeviceId ? this.deviceManager?.getDeviceById?.(this.activeDeviceId) : null;
+    const isPhone = dev ? this._isSmartphone(dev) : false;
+    const phoneScreen = isPhone && this.activeDeviceId
+      ? (this._phoneStateByDevice.get(this.activeDeviceId)?.screen || 'home')
+      : null;
+    return {
+      isOpen: Boolean(this.isOpen),
+      mountMode: this.isOpen ? this.mountMode : 'none',
+      deviceId: this.isOpen ? this.activeDeviceId : null,
+      activeTab: this.isOpen ? this.activeTab : null,
+      phoneScreen: this.isOpen ? phoneScreen : null
+    };
+  }
+
+  _emitWindowState(force = false) {
+    const st = this.getActiveViewState();
+    const key = `${st.isOpen}|${st.mountMode}|${st.deviceId || ''}|${st.activeTab || ''}|${st.phoneScreen || ''}`;
+    if (!force && this._lastEmittedViewKey === key) return;
+    this._lastEmittedViewKey = key;
+    eventBus.emit('pt-device-window:state-changed', st);
+  }
+
+  _resolveTabForDevice(dev, preferredTab = null) {
+    if (!dev) return 'config';
+    if (this._isSmartphone(dev)) {
+      const pState = this._getPhoneState(dev.id);
+      const screenMap = {
+        home: 'home',
+        settings: 'settings',
+        browser: 'browser',
+        ping: 'ping',
+        about: 'about',
+        config: 'settings',
+        desktop: 'home',
+        physical: 'about',
+        cli: 'home'
+      };
+      if (preferredTab && screenMap[preferredTab]) {
+        pState.screen = screenMap[preferredTab];
+      } else if (!pState.screen) {
+        pState.screen = 'home';
+      }
+      pState.toast = '';
+      return 'phone';
+    }
+
+    if (preferredTab && ['physical', 'config', 'services', 'cli', 'desktop'].includes(preferredTab)) {
+      if (preferredTab === 'services' && !this._hasServicesTab(dev)) {
+        return 'config';
+      }
+      if (preferredTab === 'desktop' && !this._isEndHost(dev)) {
+        return 'config';
+      }
+      return preferredTab;
+    }
+
+    return String(dev?.type || '').toLowerCase() === 'bts'
+      ? 'config'
+      : (this._hasServicesTab(dev) ? 'services' : (this._isEndHost(dev) ? 'desktop' : 'cli'));
   }
 
   _createDOM() {
@@ -134,62 +210,125 @@ export class PtDeviceWindow {
   }
 
   /**
-   * Open the Packet Tracer Device Window for a specific device and tab/screen.
-   * For Smartphone devices, always opens the Touchscreen LCD Smartphone Simulator
-   * (never Desktop/Config/CLI tabs).
+   * Open the Packet Tracer Device Window in floating modal mode.
+   * For Smartphone devices, always opens the Touchscreen LCD Smartphone Simulator.
    * Respects Build-mode isolation (`workspaceMode === 'build'` blocks opening).
    * @param {string} deviceId
-   * @param {'physical'|'config'|'cli'|'desktop'|'home'|'settings'|'browser'|'ping'|'about'|null} [preferredTab=null]
+   * @param {'physical'|'config'|'services'|'cli'|'desktop'|'home'|'settings'|'browser'|'ping'|'about'|null} [preferredTab=null]
    */
   show(deviceId, preferredTab = null) {
     if (stateManager.getWorkspaceMode?.() === 'build') return false;
     const dev = this.deviceManager?.getDeviceById?.(deviceId);
     if (!dev || !this.backdropEl) return false;
 
-    this.activeDeviceId = dev.id;
-    if (this._isSmartphone(dev)) {
-      const pState = this._getPhoneState(dev.id);
-      const screenMap = {
-        home: 'home',
-        settings: 'settings',
-        browser: 'browser',
-        ping: 'ping',
-        about: 'about',
-        config: 'settings',
-        desktop: 'home',
-        physical: 'about',
-        cli: 'home'
-      };
-      if (preferredTab && screenMap[preferredTab]) {
-        pState.screen = screenMap[preferredTab];
-      } else if (!pState.screen) {
-        pState.screen = 'home';
-      }
-      pState.toast = '';
-      this.activeTab = 'phone';
-    } else if (preferredTab && ['physical', 'config', 'services', 'cli', 'desktop'].includes(preferredTab)) {
-      this.activeTab = preferredTab;
-    } else {
-      this.activeTab = String(dev?.type || '').toLowerCase() === 'bts'
-        ? 'config'
-        : (this._hasServicesTab(dev) ? 'services' : (this._isEndHost(dev) ? 'desktop' : 'cli'));
+    if (this.mountMode === 'sidebar' && this.sidebarMountEl) {
+      const prevCb = this._sidebarCallbacks;
+      this.sidebarMountEl.classList.add('hidden');
+      this.sidebarMountEl.style.display = 'none';
+      this.sidebarMountEl.innerHTML = '';
+      this.sidebarMountEl = null;
+      this._sidebarCallbacks = null;
+      this.mountMode = 'modal';
+      prevCb?.onClose?.();
     }
+
+    this.mountMode = 'modal';
+    this.activeDeviceId = dev.id;
+    this.activeTab = this._resolveTabForDevice(dev, preferredTab);
 
     this.isOpen = true;
     this.backdropEl.classList.remove('hidden');
     this.backdropEl.style.display = 'flex';
     this.render();
+    this._emitWindowState();
     return true;
   }
 
-  hide() {
-    if (this.activeDeviceId && this.terminalEngine?.isStreaming?.(this.activeDeviceId)) {
-      this.terminalEngine.interrupt(this.activeDeviceId);
+  /**
+   * Mount the interactive Packet Tracer Device Window directly inside the Right Sidebar
+   * (replaces the Properti area cleanly on mobile & desktop Topology Mode).
+   * @param {string} deviceId
+   * @param {'physical'|'config'|'services'|'cli'|'desktop'|'home'|'settings'|'browser'|'ping'|'about'|null} [preferredTab=null]
+   * @param {HTMLElement|null} [mountEl=null]
+   * @param {{ onClose?: Function }} [callbacks={}]
+   */
+  showInSidebar(deviceId, preferredTab = null, mountEl = null, callbacks = {}) {
+    if (stateManager.getWorkspaceMode?.() === 'build') return false;
+    const dev = this.deviceManager?.getDeviceById?.(deviceId);
+    if (!dev) return false;
+
+    const targetMount = mountEl
+      || this.sidebarMountEl
+      || (typeof document !== 'undefined' ? document.getElementById('pt-sidebar-device-panel') : null);
+    if (!targetMount) {
+      return this.show(deviceId, preferredTab);
     }
-    this.isOpen = false;
+
     if (this.backdropEl) {
       this.backdropEl.classList.add('hidden');
       this.backdropEl.style.display = 'none';
+    }
+
+    this.mountMode = 'sidebar';
+    this.sidebarMountEl = targetMount;
+    this._sidebarCallbacks = callbacks && typeof callbacks === 'object' ? callbacks : null;
+    this.activeDeviceId = dev.id;
+    this.activeTab = this._resolveTabForDevice(dev, preferredTab);
+
+    if (!targetMount.querySelector('#pt-device-window-card')) {
+      targetMount.innerHTML = `<div id="pt-device-window-card" class="pt-device-window is-sidebar-embedded" role="region" aria-label="Menu Perangkat Topologi"></div>`;
+    }
+
+    this.isOpen = true;
+    targetMount.classList.remove('hidden');
+    targetMount.style.display = 'flex';
+    this.render();
+    this._emitWindowState();
+    return true;
+  }
+
+  hideSidebar({ silent = false } = {}) {
+    if (this.mountMode === 'sidebar') {
+      this.hide({ silent });
+      return;
+    }
+    const fallbackMount = this.sidebarMountEl
+      || (typeof document !== 'undefined' ? document.getElementById('pt-sidebar-device-panel') : null);
+    if (fallbackMount) {
+      fallbackMount.classList.add('hidden');
+      fallbackMount.style.display = 'none';
+      fallbackMount.innerHTML = '';
+    }
+  }
+
+  hide({ silent = false } = {}) {
+    if (this.activeDeviceId && this.terminalEngine?.isStreaming?.(this.activeDeviceId)) {
+      this.terminalEngine.interrupt(this.activeDeviceId);
+    }
+    const wasOpen = this.isOpen;
+    const prevMode = this.mountMode;
+    const prevCb = this._sidebarCallbacks;
+
+    this.isOpen = false;
+    this.mountMode = 'modal';
+    this._sidebarCallbacks = null;
+
+    if (this.backdropEl) {
+      this.backdropEl.classList.add('hidden');
+      this.backdropEl.style.display = 'none';
+    }
+    if (this.sidebarMountEl) {
+      this.sidebarMountEl.classList.add('hidden');
+      this.sidebarMountEl.style.display = 'none';
+      this.sidebarMountEl.innerHTML = '';
+      this.sidebarMountEl = null;
+    }
+
+    if (prevMode === 'sidebar' && !silent) {
+      prevCb?.onClose?.();
+    }
+    if (wasOpen && !silent) {
+      this._emitWindowState();
     }
   }
 
@@ -197,21 +336,26 @@ export class PtDeviceWindow {
     if (!['physical', 'config', 'services', 'cli', 'desktop'].includes(tab)) return;
     this.activeTab = tab;
     this.render();
+    this._emitWindowState();
   }
 
   render() {
-    if (!this.backdropEl) return;
-    const card = this.backdropEl.querySelector('#pt-device-window-card');
+    const hostRoot = this._getHostRoot();
+    if (!hostRoot) return;
+    const card = hostRoot.querySelector('#pt-device-window-card');
     const dev = this.deviceManager?.getDeviceById?.(this.activeDeviceId);
     if (!card || !dev) {
       this.hide();
       return;
     }
 
+    const isSidebar = this.mountMode === 'sidebar';
     const isPhone = this._isSmartphone(dev);
+    card.classList?.toggle?.('is-sidebar-embedded', isSidebar);
     card.classList?.toggle?.('pt-phone-window', isPhone);
     if (isPhone) {
       this._renderSmartphoneWindow(card, dev);
+      this._emitWindowState();
       return;
     }
 
@@ -221,31 +365,63 @@ export class PtDeviceWindow {
     if (this.activeTab === 'services' && !hasServices) {
       this.activeTab = 'config';
     }
+    if (this.activeTab === 'desktop' && !isEndHost) {
+      this.activeTab = 'config';
+    }
+
+    const tabLabelMap = {
+      physical: 'Physical',
+      config: 'Config',
+      services: 'Services',
+      cli: 'Terminal CLI',
+      desktop: 'Desktop'
+    };
 
     card.innerHTML = `
-      <div class="pt-dw-header">
-        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-          <span style="width:10px;height:10px;border-radius:50%;background:${isOnline ? '#22c55e' : '#ef4444'};flex-shrink:0;"></span>
-          <div style="min-width:0;">
-            <div style="font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(dev.name)}</div>
-            <div style="font-size:11px;color:var(--text-muted);">${escapeHtml([dev.brand, dev.model].filter(Boolean).join(' ') || dev.type)} &bull; IP: ${escapeHtml(dev.network?.ip || 'Belum diatur')} &bull; VLAN ${Number(dev.network?.vlan || 1)}</div>
+      <div class="pt-dw-header ${isSidebar ? 'is-sidebar-header' : ''}">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+          ${isSidebar ? `
+            <button type="button" id="pt-dw-back-props-btn" class="pt-dw-back-btn" title="Kembali ke Panel Properti">
+              ${uiIcon('chevron-left', 14)}
+              <span>Properti</span>
+            </button>
+          ` : ''}
+          <span style="width:9px;height:9px;border-radius:50%;background:${isOnline ? '#22c55e' : '#ef4444'};flex-shrink:0;"></span>
+          <div style="min-width:0;flex:1;">
+            <div style="font-size:${isSidebar ? '12.5px' : '14px'};font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(dev.name)}</div>
+            <div style="font-size:10.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${isSidebar ? `${escapeHtml(tabLabelMap[this.activeTab] || this.activeTab)} &bull; ` : `${escapeHtml([dev.brand, dev.model].filter(Boolean).join(' ') || dev.type)} &bull; `}IP: ${escapeHtml(dev.network?.ip || 'Belum diatur')} &bull; VLAN ${Number(dev.network?.vlan || 1)}</div>
           </div>
         </div>
-        <button type="button" id="pt-dw-close-btn" class="btn btn-icon btn-sm" title="Tutup (Esc)">${uiIcon('x', 15)}</button>
+        <div style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">
+          ${isSidebar ? `
+            <button type="button" id="pt-dw-popout-btn" class="btn btn-icon btn-sm" title="Buka di Jendela Modal Lebar">${uiIcon('maximize-2', 13)}</button>
+          ` : ''}
+          <button type="button" id="pt-dw-close-btn" class="btn btn-icon btn-sm" title="${isSidebar ? 'Kembali ke Properti (Esc)' : 'Tutup (Esc)'}">${uiIcon('x', 15)}</button>
+        </div>
       </div>
 
-      <div class="pt-dw-tabs" role="tablist">
-        <button type="button" class="pt-dw-tab ${this.activeTab === 'physical' ? 'active' : ''}" data-pt-dw-tab="physical">${uiIcon('cpu', 13)} <span>Physical</span></button>
-        <button type="button" class="pt-dw-tab ${this.activeTab === 'config' ? 'active' : ''}" data-pt-dw-tab="config">${uiIcon('sliders', 13)} <span>Config</span></button>
-        ${hasServices ? `<button type="button" class="pt-dw-tab ${this.activeTab === 'services' ? 'active' : ''}" data-pt-dw-tab="services">${uiIcon('server', 13)} <span>Services</span></button>` : ''}
-        <button type="button" class="pt-dw-tab ${this.activeTab === 'cli' ? 'active' : ''}" data-pt-dw-tab="cli">${uiIcon('terminal', 13)} <span>CLI</span></button>
-        ${isEndHost ? `<button type="button" class="pt-dw-tab ${this.activeTab === 'desktop' ? 'active' : ''}" data-pt-dw-tab="desktop">${uiIcon('monitor', 13)} <span>Desktop</span></button>` : ''}
-      </div>
+      ${isSidebar ? '' : `
+        <div class="pt-dw-tabs" role="tablist">
+          <button type="button" class="pt-dw-tab ${this.activeTab === 'physical' ? 'active' : ''}" data-pt-dw-tab="physical">${uiIcon('cpu', 13)} <span>Physical</span></button>
+          <button type="button" class="pt-dw-tab ${this.activeTab === 'config' ? 'active' : ''}" data-pt-dw-tab="config">${uiIcon('sliders', 13)} <span>Config</span></button>
+          ${hasServices ? `<button type="button" class="pt-dw-tab ${this.activeTab === 'services' ? 'active' : ''}" data-pt-dw-tab="services">${uiIcon('server', 13)} <span>Services</span></button>` : ''}
+          <button type="button" class="pt-dw-tab ${this.activeTab === 'cli' ? 'active' : ''}" data-pt-dw-tab="cli">${uiIcon('terminal', 13)} <span>CLI</span></button>
+          ${isEndHost ? `<button type="button" class="pt-dw-tab ${this.activeTab === 'desktop' ? 'active' : ''}" data-pt-dw-tab="desktop">${uiIcon('monitor', 13)} <span>Desktop</span></button>` : ''}
+        </div>
+      `}
 
       <div id="pt-dw-body" class="pt-dw-body"></div>
     `;
 
     card.querySelector('#pt-dw-close-btn')?.addEventListener('click', () => this.hide());
+    card.querySelector('#pt-dw-back-props-btn')?.addEventListener('click', () => this.hide());
+    card.querySelector('#pt-dw-popout-btn')?.addEventListener('click', () => {
+      const targetId = this.activeDeviceId;
+      const targetTab = this.activeTab;
+      if (targetId) {
+        this.show(targetId, targetTab);
+      }
+    });
     card.querySelectorAll('[data-pt-dw-tab]')?.forEach((btn) => {
       btn.addEventListener('click', () => this.setActiveTab(btn.getAttribute('data-pt-dw-tab')));
     });
@@ -256,6 +432,7 @@ export class PtDeviceWindow {
     else if (this.activeTab === 'services') this._renderServicesTab(bodyEl, dev);
     else if (this.activeTab === 'cli') this.renderTerminalMount(bodyEl, dev);
     else if (this.activeTab === 'desktop') this._renderDesktopTab(bodyEl, dev);
+    this._emitWindowState();
   }
 
   _renderPhysicalTab(hostEl, dev) {
@@ -1058,7 +1235,7 @@ export class PtDeviceWindow {
         const cur = inputEl.value || '';
         const caret = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : cur.length;
         if (cur.length > 0 && caret === cur.length) {
-          const ghostEl = this.backdropEl?.querySelector('#pt-term-ghost');
+          const ghostEl = this._getHostRoot()?.querySelector('#pt-term-ghost');
           const ghostText = ghostEl?.textContent || '';
           if (ghostText) {
             ev.preventDefault();
@@ -1126,12 +1303,13 @@ export class PtDeviceWindow {
   }
 
   _syncTerminalCursorMirror() {
-    if (!this.backdropEl || !this.activeDeviceId || !this.terminalEngine) return;
-    const inputEl = this.backdropEl.querySelector('#pt-term-input');
-    const beforeEl = this.backdropEl.querySelector('#pt-term-mirror-before');
-    const cursorEl = this.backdropEl.querySelector('#pt-term-cursor');
-    const afterEl = this.backdropEl.querySelector('#pt-term-mirror-after');
-    const ghostEl = this.backdropEl.querySelector('#pt-term-ghost');
+    const hostRoot = this._getHostRoot();
+    if (!hostRoot || !this.activeDeviceId || !this.terminalEngine) return;
+    const inputEl = hostRoot.querySelector('#pt-term-input');
+    const beforeEl = hostRoot.querySelector('#pt-term-mirror-before');
+    const cursorEl = hostRoot.querySelector('#pt-term-cursor');
+    const afterEl = hostRoot.querySelector('#pt-term-mirror-after');
+    const ghostEl = hostRoot.querySelector('#pt-term-ghost');
     if (!inputEl || !beforeEl || !cursorEl || !afterEl) return;
 
     const val = String(inputEl.value || '');
@@ -1160,12 +1338,13 @@ export class PtDeviceWindow {
   }
 
   _syncTerminalScreen() {
-    if (!this.backdropEl || !this.activeDeviceId || !this.terminalEngine) return;
-    const screen = this.backdropEl.querySelector('#pt-term-screen');
-    const historyEl = this.backdropEl.querySelector('#pt-term-history');
-    const liveLineEl = this.backdropEl.querySelector('#pt-term-live-line');
-    const promptEl = this.backdropEl.querySelector('#pt-term-prompt');
-    const statusLeftEl = this.backdropEl.querySelector('#pt-term-status-left');
+    const hostRoot = this._getHostRoot();
+    if (!hostRoot || !this.activeDeviceId || !this.terminalEngine) return;
+    const screen = hostRoot.querySelector('#pt-term-screen');
+    const historyEl = hostRoot.querySelector('#pt-term-history');
+    const liveLineEl = hostRoot.querySelector('#pt-term-live-line');
+    const promptEl = hostRoot.querySelector('#pt-term-prompt');
+    const statusLeftEl = hostRoot.querySelector('#pt-term-status-left');
 
     const session = this.terminalEngine.getSession(this.activeDeviceId);
     const resolvedOs = session.flavorOverride === 'auto' ? session.osType : session.flavorOverride;
@@ -1560,13 +1739,35 @@ export class PtDeviceWindow {
     const now = new Date();
     const clockStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     const curIp = dev.network?.ip || ifCfg.ip || '';
+    const isSidebar = this.mountMode === 'sidebar';
     const curScreen = pState.screen || 'home';
 
     card.innerHTML = `
-      <div class="pt-phone-stage">
-        <button type="button" id="pt-dw-close-btn" class="pt-phone-close-fab" title="Tutup Layar Smartphone (Esc)">
-          ${uiIcon('x', 15)}
-        </button>
+      ${isSidebar ? `
+        <div class="pt-dw-header is-sidebar-header">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+            <button type="button" id="pt-dw-back-props-btn" class="pt-dw-back-btn" title="Kembali ke Panel Properti">
+              ${uiIcon('chevron-left', 14)}
+              <span>Properti</span>
+            </button>
+            <span style="width:9px;height:9px;border-radius:50%;background:${isPowerOn ? '#22c55e' : '#ef4444'};flex-shrink:0;"></span>
+            <div style="min-width:0;flex:1;">
+              <div style="font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(dev.name)}</div>
+              <div style="font-size:10.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Smartphone &bull; ${escapeHtml(curIp || 'Tanpa IP')}</div>
+            </div>
+          </div>
+          <div style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">
+            <button type="button" id="pt-dw-popout-btn" class="btn btn-icon btn-sm" title="Buka di Jendela Modal">${uiIcon('maximize-2', 13)}</button>
+            <button type="button" id="pt-dw-close-btn" class="btn btn-icon btn-sm" title="Kembali ke Properti (Esc)">${uiIcon('x', 15)}</button>
+          </div>
+        </div>
+      ` : ''}
+      <div class="pt-phone-stage ${isSidebar ? 'is-sidebar-embedded' : ''}">
+        ${isSidebar ? '' : `
+          <button type="button" id="pt-dw-close-btn" class="pt-phone-close-fab" title="Tutup Layar Smartphone (Esc)">
+            ${uiIcon('x', 15)}
+          </button>
+        `}
 
         <div class="pt-phone-chassis ${isPowerOn ? 'is-on' : 'is-off'}">
           <div class="pt-phone-vol-up" aria-hidden="true"></div>
@@ -1645,6 +1846,12 @@ export class PtDeviceWindow {
     };
 
     card.querySelector('#pt-dw-close-btn')?.addEventListener('click', () => this.hide());
+    card.querySelector('#pt-dw-back-props-btn')?.addEventListener('click', () => this.hide());
+    card.querySelector('#pt-dw-popout-btn')?.addEventListener('click', () => {
+      const targetId = this.activeDeviceId;
+      const targetScreen = pState.screen || 'home';
+      if (targetId) this.show(targetId, targetScreen);
+    });
     card.querySelector('#pt-phone-hw-power')?.addEventListener('click', togglePower);
     card.querySelector('#pt-phone-status-power')?.addEventListener('click', togglePower);
     card.querySelector('#pt-phone-screen-power-on')?.addEventListener('click', togglePower);
@@ -1655,11 +1862,13 @@ export class PtDeviceWindow {
       pState.screen = 'home';
       pState.toast = '';
       this.render();
+      this._emitWindowState();
     });
     card.querySelector('#pt-phone-nav-home')?.addEventListener('click', () => {
       pState.screen = 'home';
       pState.toast = '';
       this.render();
+      this._emitWindowState();
     });
     card.querySelector('#pt-phone-nav-close')?.addEventListener('click', () => this.hide());
 

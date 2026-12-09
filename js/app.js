@@ -2322,25 +2322,60 @@ class NetMapApp {
   }
 
   /**
-   * Mobile fullscreen now uses the unified #app-toolbar navbar (identical to normal mode),
-   * so keep the legacy floating mobile-fs-dock hidden and never hide the main toolbar/HUD.
+   * Minimize or restore the top #app-toolbar navbar on mobile / compact viewports
+   * so users get a cleaner, full-height workspace with a 1-tap floating restore tab (#btn-mob-show-dock).
    */
-  setMobileDockMinimized(_minimized, { persist = false } = {}) {
+  setMobileDockMinimized(minimized, { persist = true, emitResize = true } = {}) {
     if (typeof document === 'undefined') return false;
-    this._mobileDockMinimized = false;
+    const isCompactViewport = typeof window !== 'undefined' && window.innerWidth <= 1024;
+    const canMinimize = Boolean(
+      document.body.classList.contains('is-mobile-touch') ||
+      isMobileTouchDevice() ||
+      isCompactViewport
+    );
+    const nextMin = Boolean(minimized) && canMinimize;
+    const changed = Boolean(this._mobileDockMinimized) !== nextMin;
+    this._mobileDockMinimized = nextMin;
+
     if (persist) {
       try {
-        localStorage.setItem('netmap_mob_dock_min_v1', '0');
+        localStorage.setItem('netmap_mob_dock_min_v1', nextMin ? '1' : '0');
       } catch { /* ignore storage restrictions */ }
     }
-    document.body.classList.remove('mobile-dock-minimized');
-    document.getElementById('mobile-fs-dock')?.classList.remove('is-minimized');
+
+    document.body.classList.toggle('mobile-dock-minimized', nextMin);
+    document.getElementById('mobile-fs-dock')?.classList.toggle('is-minimized', nextMin);
+
+    const hideBtn = document.getElementById('btn-mob-hide-navbar');
+    if (hideBtn) {
+      hideBtn.setAttribute('aria-expanded', nextMin ? 'false' : 'true');
+    }
+
     const showTab = document.getElementById('btn-mob-show-dock');
     if (showTab) {
-      showTab.classList.add('hidden');
-      showTab.style.display = 'none';
+      showTab.classList.toggle('hidden', !nextMin);
+      showTab.style.display = nextMin ? 'inline-flex' : 'none';
     }
-    return false;
+
+    // Close any open navbar dropdowns when minimizing the top bar
+    if (nextMin) {
+      document.querySelectorAll('.navbar-dropdown.open').forEach((dd) => {
+        dd.classList.remove('open');
+        dd.querySelector('[aria-expanded]')?.setAttribute('aria-expanded', 'false');
+      });
+      document.body.classList.remove('mobile-dropdown-open');
+    }
+
+    if (emitResize && changed && typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        this.packetTracerCanvas?._resizeCanvas?.();
+        this.map3DEngine?.handleResize?.();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('resize'));
+        }
+      });
+    }
+    return nextMin;
   }
 
   toggleMobileDockMinimized() {
@@ -2377,11 +2412,11 @@ class NetMapApp {
         promptEl.style.display = 'none';
       }
       if (!isMobile) {
-        document.body.classList.remove('mobile-dock-minimized', 'is-mobile-portrait', 'is-mobile-landscape');
-        const showTab = document.getElementById('btn-mob-show-dock');
-        if (showTab) {
-          showTab.classList.add('hidden');
-          showTab.style.display = 'none';
+        document.body.classList.remove('is-mobile-portrait', 'is-mobile-landscape');
+        if (window.innerWidth > 1024) {
+          this.setMobileDockMinimized(false, { persist: false, emitResize: false });
+        } else {
+          this.setMobileDockMinimized(Boolean(this._mobileDockMinimized), { persist: false, emitResize: false });
         }
         return;
       }
@@ -2431,9 +2466,26 @@ class NetMapApp {
         document.addEventListener('touchstart', forceMobileFullscreenOnGesture, { capture: true, passive: true });
         document.addEventListener('click', forceMobileFullscreenOnGesture, { capture: true, passive: true });
       } else {
-        this.setMobileDockMinimized(Boolean(this._mobileDockMinimized), { persist: false });
+        this.setMobileDockMinimized(Boolean(this._mobileDockMinimized), { persist: false, emitResize: false });
       }
     };
+
+    const bindTopNavbarMinimizeControls = () => {
+      if (this._mobileNavbarToggleBound) return;
+      this._mobileNavbarToggleBound = true;
+
+      document.getElementById('btn-mob-hide-navbar')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        document.getElementById('mobile-quick-popover')?.remove();
+        this.setMobileDockMinimized(true);
+      });
+
+      document.getElementById('btn-mob-show-dock')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.setMobileDockMinimized(false);
+      });
+    };
+    bindTopNavbarMinimizeControls();
 
     const bindMobileDock = () => {
       const dock = document.getElementById('mobile-fs-dock');
@@ -2515,11 +2567,6 @@ class NetMapApp {
         e.stopPropagation();
         closeOverlays();
         this.setMobileDockMinimized(true);
-      });
-
-      document.getElementById('btn-mob-show-dock')?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.setMobileDockMinimized(false);
       });
 
       document.getElementById('btn-mob-enter-landscape-fs')?.addEventListener('click', () => {
@@ -2636,7 +2683,7 @@ class NetMapApp {
         if (!target.closest?.('#mobile-quick-popover') && !target.closest?.('#mobile-fs-dock')) {
           closeOverlays();
         }
-        if (!target.closest?.('.sidebar') && !target.closest?.('#btn-mob-left-drawer') && !target.closest?.('#btn-mob-right-drawer') && !target.closest?.('#btn-toggle-left-sidebar') && !target.closest?.('#btn-toggle-right-sidebar')) {
+        if (!target.closest?.('.sidebar') && !target.closest?.('#btn-mob-left-drawer') && !target.closest?.('#btn-mob-right-drawer') && !target.closest?.('#btn-toggle-left-sidebar') && !target.closest?.('#btn-toggle-right-sidebar') && !target.closest?.('#btn-mob-show-dock') && !target.closest?.('#btn-mob-hide-navbar')) {
           if (stateManager.getState().ui.leftSidebarOpen) stateManager.toggleSidebar('left', false);
           if (stateManager.getState().ui.rightSidebarOpen) stateManager.toggleSidebar('right', false);
         }
