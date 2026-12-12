@@ -293,6 +293,26 @@ export const BUILTIN_GLB_MODELS = [
     ports: [
       { name: 'LAN', type: 'rj45', speed: '1G', local3d: { x: 0.1103, y: 0.0741, z: -0.4819 } }
     ]
+  },
+  {
+    id: 'huawei-hg8347r',
+    label: 'Huawei EchoLife HG8347R (EPON ONU 1GE+3FE+Wi-Fi)',
+    name: 'Huawei HG8347R',
+    brand: 'Huawei',
+    model: 'EchoLife HG8347R',
+    deviceType: 'huawei-hg8347r',
+    category: 'core',
+    customIcon: 'ont',
+    url: 'assets/models/huawei_hg8347r.glb',
+    keywords: ['hg8347r', 'hg8347', 'huawei_hg8347r', 'huawei-hg8347r', 'echolife', 'epon'],
+    ports: [
+      { name: 'PON', type: 'fiber', speed: '1.25G', local3d: { x: 0.3043, y: 0.0507, z: -0.5652 } },
+      { name: 'LAN1', type: 'rj45', speed: '1G', local3d: { x: -0.0928, y: 0.1033, z: -0.5652 } },
+      { name: 'LAN2', type: 'rj45', speed: '100M', local3d: { x: -0.2000, y: 0.1033, z: -0.5652 } },
+      { name: 'LAN3', type: 'rj45', speed: '100M', local3d: { x: -0.3072, y: 0.1033, z: -0.5652 } },
+      { name: 'LAN4', type: 'rj45', speed: '100M', local3d: { x: -0.4145, y: 0.1033, z: -0.5652 } },
+      { name: 'WLAN', type: 'wireless', speed: '300M', local3d: { x: 0.0000, y: 0.4086, z: -0.1196 } }
+    ]
   }
 ];
 
@@ -304,7 +324,8 @@ const BUILTIN_META_BY_ID = {
   'tl-sg1024d': { name: 'TP-Link TL-SG1024D', brand: 'TP-Link', model: 'TL-SG1024D', deviceType: 'tplink-sg1024d', category: 'distribution', customIcon: 'switch' },
   'dl380p-gen8': { name: 'HPE ProLiant DL380p Gen8', brand: 'HPE', model: 'DL380p Gen8', deviceType: 'server', category: 'core', customIcon: 'server' },
   'es216gc-v2': { name: 'Ruijie RG-ES216GC-V2', brand: 'Ruijie', model: 'RG-ES216GC-V2', deviceType: 'managed-switch', category: 'distribution', customIcon: 'switch' },
-  'es208gc-v2': { name: 'Ruijie RG-ES208GC-V2', brand: 'Ruijie', model: 'RG-ES208GC-V2', deviceType: 'managed-switch', category: 'distribution', customIcon: 'switch' }
+  'es208gc-v2': { name: 'Ruijie RG-ES208GC-V2', brand: 'Ruijie', model: 'RG-ES208GC-V2', deviceType: 'managed-switch', category: 'distribution', customIcon: 'switch' },
+  'huawei-hg8347r': { name: 'Huawei HG8347R', brand: 'Huawei', model: 'EchoLife HG8347R', deviceType: 'huawei-hg8347r', category: 'core', customIcon: 'ont' }
 };
 
 export function getBuiltinGlbCustomTemplates() {
@@ -664,6 +685,18 @@ const MODEL_HARDWARE_SPEC_PRESETS = [
       throughput: 'AC1300 Dual-Band (400 Mbps @2.4G + 867 Mbps @5G)',
       dimensions: '220 x 140 x 36 mm (Desktop / Wall)',
       summary: 'Ruijie Reyee RG-EW1200G PRO AC1300 Dual-Band Full Gigabit Wireless Router.'
+    }
+  },
+  {
+    keywords: ['hg8347', 'echolife', 'huawei-hg8347r'],
+    specs: {
+      processor: 'Huawei HiSilicon EPON Routing SoC (IPv4/IPv6 Dual-Stack)',
+      ramStorage: '128 MB RAM • 128 MB Flash (Web UI, TR-069, OMCI)',
+      portsSummary: '1x SC/UPC EPON + 1x GE (LAN1) + 3x FE (LAN2-4) + 1x POTS (RJ11) + 1x USB 2.0 + Wi-Fi 2.4GHz',
+      powerSupply: 'DC 12V 1A (Adaptor 100-240V AC)',
+      throughput: 'EPON 1.25 Gbps / NAT 900 Mbps • Wi-Fi 802.11b/g/n 300 Mbps (2x2 MIMO, 2x 2dBi)',
+      dimensions: '175 x 160 x 28 mm (90 mm dengan Antena, 250g)',
+      summary: 'Huawei EchoLife HG8347R FTTH EPON ONU Modem Wi-Fi (1GE + 3FE + 1 POTS + USB + 2 Antena Eksternal).'
     }
   },
   {

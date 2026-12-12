@@ -11,6 +11,7 @@ import {
   MIKROTIK_CATALOG,
   RUIJIE_CATALOG,
   TPLINK_CATALOG,
+  HUAWEI_CATALOG,
   getDeviceDefByType
 } from '../devices/device-library.js';
 import { getDeviceIconSvg, getDefaultIconForType } from '../devices/device-icon-factory.js';
@@ -21,6 +22,7 @@ import { showConfirmDialog } from './confirm-modal.js';
 const MIKROTIK_TYPES = new Set(MIKROTIK_CATALOG.map((i) => i.type));
 const RUIJIE_TYPES = new Set(RUIJIE_CATALOG.map((i) => i.type));
 const TPLINK_TYPES = new Set(TPLINK_CATALOG.map((i) => i.type));
+const HUAWEI_TYPES = new Set(HUAWEI_CATALOG.map((i) => i.type));
 
 export class DeviceLayersPanel {
   /**
@@ -184,6 +186,17 @@ export class DeviceLayersPanel {
         color: '#059669',
         order: 4,
         filterClass: 'tplink'
+      };
+    }
+
+    if (HUAWEI_TYPES.has(type) || brandLower.includes('huawei') || type.includes('hg8347')) {
+      return {
+        id: 'lib-huawei',
+        title: 'Huawei ONT / Modem',
+        icon: 'router',
+        color: '#0284c7',
+        order: 4.5,
+        filterClass: 'huawei'
       };
     }
 
@@ -381,6 +394,7 @@ export class DeviceLayersPanel {
       { id: 'mikrotik', label: 'MikroTik' },
       { id: 'ruijie', label: 'Ruijie' },
       { id: 'tplink', label: 'TP-Link' },
+      { id: 'huawei', label: 'Huawei' },
       { id: 'standard', label: 'Umum' }
     ];
 

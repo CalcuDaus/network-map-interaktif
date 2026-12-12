@@ -24,7 +24,8 @@ const ROUTER_TYPES = new Set([
   'ruijie-eg310gh',
   'ruijie-nbr6210',
   'tplink-er605',
-  'tplink-er7206'
+  'tplink-er7206',
+  'huawei-hg8347r'
 ]);
 
 const SWITCH_TYPES = new Set([
@@ -169,7 +170,14 @@ export function isSwitchDevice(dev) {
 export function isApDevice(dev) {
   if (!dev) return false;
   const type = String(dev.type || '').toLowerCase();
-  return type === 'access-point' || type.includes('ap') || type.includes('wifi');
+  return (
+    type === 'access-point' ||
+    type.includes('ap') ||
+    type.includes('wifi') ||
+    type === 'ont' ||
+    type === 'onu' ||
+    type.includes('hg8347')
+  );
 }
 
 export function isBtsDevice(dev) {

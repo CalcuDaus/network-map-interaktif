@@ -188,7 +188,7 @@ export class DevicePalette {
         <div style="display: flex; flex-direction: column; gap: 6px; padding-bottom: 2px;">
           <div style="position: relative; display: flex; align-items: center;">
             <i data-lucide="search" style="width: 13px; height: 13px; color: var(--text-muted); position: absolute; left: 8px; pointer-events: none;"></i>
-            <input type="text" id="palette-search-input" placeholder="Cari perangkat 3D .GLB (MikroTik, Ruijie, TP-Link, Dahua...)"
+            <input type="text" id="palette-search-input" placeholder="Cari perangkat 3D .GLB (MikroTik, Ruijie, TP-Link, Huawei...)"
                    value="${escapeHtml(this.searchQuery)}"
                    style="width: 100%; padding: 5px 26px 5px 26px; font-size: 11.5px; border-radius: 6px; background: var(--bg-primary); border: 1px solid var(--border-color); color: var(--text-primary);">
             <button type="button" id="btn-clear-palette-search" title="Hapus pencarian"
@@ -203,6 +203,7 @@ export class DevicePalette {
               ${this.renderFilterPill('mikrotik', 'MikroTik')}
               ${this.renderFilterPill('ruijie', 'Ruijie')}
               ${this.renderFilterPill('tplink', 'TP-Link')}
+              ${this.renderFilterPill('huawei', 'Huawei')}
               ${this.renderFilterPill('other', 'Server / CCTV')}
             </div>
             <label title="Tetap aktif di mode tambah perangkat setelah klik di peta agar bisa insert banyak unit berturut-turut"
@@ -241,7 +242,8 @@ export class DevicePalette {
     if (this.activeFilter === 'mikrotik') return /mikrotik/i.test(probe);
     if (this.activeFilter === 'ruijie') return /ruijie|reyee/i.test(probe);
     if (this.activeFilter === 'tplink') return /tp-?link/i.test(probe);
-    if (this.activeFilter === 'other') return !/mikrotik|ruijie|reyee|tp-?link/i.test(probe);
+    if (this.activeFilter === 'huawei') return /huawei|echolife|hg8347/i.test(probe);
+    if (this.activeFilter === 'other') return !/mikrotik|ruijie|reyee|tp-?link|huawei|echolife|hg8347/i.test(probe);
     return true;
   }
 
@@ -266,7 +268,7 @@ export class DevicePalette {
     const matchedCustom = allGlbItems.filter((t) => this.matchesBrandFilter(t) && this.matchesSearch(t));
 
     const endDeviceSlots = getEndDeviceSlots().filter((slot) => {
-      if (this.activeFilter === 'mikrotik' || this.activeFilter === 'ruijie' || this.activeFilter === 'tplink') {
+      if (this.activeFilter === 'mikrotik' || this.activeFilter === 'ruijie' || this.activeFilter === 'tplink' || this.activeFilter === 'huawei') {
         return false;
       }
       return this.matchesSearch(slot);

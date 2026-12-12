@@ -817,11 +817,38 @@ export const TPLINK_CATALOG = [
   }
 ];
 
+/**
+ * Dedicated Huawei FTTH ONT / EPON ONU Modem Presets
+ */
+export const HUAWEI_CATALOG = [
+  {
+    type: 'huawei-hg8347r',
+    brandGroup: 'Huawei',
+    badgeCode: 'ONU',
+    category: 'core',
+    name: 'Huawei HG8347R',
+    lucideIcon: 'router',
+    defaultBrand: 'Huawei',
+    defaultModel: 'EchoLife HG8347R',
+    description: 'Modem FTTH EPON ONU Wi-Fi (1x SC/UPC PON, 1x GE, 3x FE, 1x POTS, USB 2.0, 2x Antena 2dBi)',
+    defaultWirelessCoverage: {
+      enabled: true,
+      radiusMeters: 25,
+      color: '#0284c7',
+      opacity: 0.16,
+      hatch: true,
+      band: '2.4ghz',
+      showLabel: true
+    }
+  }
+];
+
 export const DEVICE_CATALOG = [
   ...STANDARD_DEVICE_CATALOG,
   ...MIKROTIK_CATALOG,
   ...RUIJIE_CATALOG,
-  ...TPLINK_CATALOG
+  ...TPLINK_CATALOG,
+  ...HUAWEI_CATALOG
 ];
 
 /**

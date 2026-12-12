@@ -23,7 +23,7 @@ const glbCache = new Map(); // url -> Promise<THREE.Group>
 const glbCollisionCache = new Map(); // url -> CollisionProfile
 const OFFLINE_GLB_BUNDLE_URL = 'assets/vendor/glb-offline-bundle.js';
 
-const NON_ENTERABLE_GLB_RE = /(?:^|\/)(?:pohon_|batu_kolam|wastafel_|tong_sampah|keran_|plank_|banner_|penunjuk_arah|rak_bunga|tempat_duduk|kandang_burung|tandon_air|mikrotik_|ruijie_|tp_link_|dahua_|hpe_|computer\.glb|smartphone_|iphone_)/i;
+const NON_ENTERABLE_GLB_RE = /(?:^|\/)(?:pohon_|batu_kolam|wastafel_|tong_sampah|keran_|plank_|banner_|penunjuk_arah|rak_bunga|tempat_duduk|kandang_burung|tandon_air|mikrotik_|ruijie_|tp_link_|huawei_|dahua_|hpe_|computer\.glb|smartphone_|iphone_)/i;
 
 /**
  * Determine whether a GLB URL represents a walk-inside building needing door extraction & triangle collision baking.

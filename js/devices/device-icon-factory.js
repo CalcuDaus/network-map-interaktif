@@ -38,6 +38,7 @@ export const ICON_KEY_TO_ISO_MAP = {
   'odp': 'olt',
   'ont': 'ont',
   'onu': 'ont',
+  'huawei-hg8347r': 'ont',
   'fo-terminal': 'ont',
   'server': 'server',
   'database': 'server',
@@ -725,7 +726,9 @@ export function getDefaultIconForType(type) {
     'tplink-sg2210mp': 'tplink-switch',
     'tplink-sg2428p': 'tplink-switch',
     'tplink-sg3428x': 'tplink-switch',
-    'tplink-sx3016f': 'tplink-switch'
+    'tplink-sx3016f': 'tplink-switch',
+    // Huawei FTTH ONT / EPON ONU Presets
+    'huawei-hg8347r': 'ont'
   };
   return map[type] || 'router';
 }
