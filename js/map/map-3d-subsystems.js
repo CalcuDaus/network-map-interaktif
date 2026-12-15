@@ -3632,17 +3632,67 @@ class Map3DSubsystemsMixin {
       }
       sampledRoute.length > 0 && this.cableManager.updateConnection(cableId, { route: sampledRoute, details: { ...cable.details || {}, pathStyle: "curve", bowOut: 0, sideOffset: 0, sagDrop: 0 } });
     }), window.addEventListener("keydown", (e) => {
-      if (!this.isActive || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
-      if (e.key === "Alt" && this.avatarMode && this.releaseAvatarPointerLock(), e.code === "Space" || e.key === " ") {
-        this.avatarMode && (e.preventDefault(), this.keysPressed.add("space"));
+      if (!this.isActive || this.isPausedByModal || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+      if (e.key === "Alt" && this.avatarMode && this.releaseAvatarPointerLock(), e.key === "Shift") {
+        if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          this._shiftTapPending = true;
+          this._shiftTapDownAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+          this._shiftTapUsedAsChord = false;
+          this._shiftTapMoved = Boolean(
+            this.keysPressed.has("w") || this.keysPressed.has("a") || this.keysPressed.has("s") || this.keysPressed.has("d")
+            || (!this.avatarMode && (this.keysPressed.has("q") || this.keysPressed.has("e")))
+          );
+        }
+        this.keysPressed.add("shift");
+        return;
+      }
+      if (e.code === "Space" || e.key === " ") {
+        if (this.avatarMode) {
+          e.preventDefault();
+          this.keysPressed.add("space");
+        } else if (this._shiftTapPending) {
+          this._shiftTapUsedAsChord = true;
+        }
         return;
       }
       let lowerKey = e.key.toLowerCase();
+      if (this._shiftTapPending) {
+        let isMoveKey = ["w", "a", "s", "d"].includes(lowerKey) || (!this.avatarMode && (lowerKey === "q" || lowerKey === "e"));
+        if (isMoveKey) {
+          this._shiftTapMoved = true;
+        } else {
+          this._shiftTapUsedAsChord = true;
+        }
+      }
       ["arrowup", "arrowdown", "arrowleft", "arrowright"].includes(lowerKey) || (this.keysPressed.add(lowerKey), e.shiftKey && this.keysPressed.add("shift"));
     }), window.addEventListener("keyup", (e) => {
+      if (e.key === "Shift") {
+        let nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+        let elapsed = nowMs - (this._shiftTapDownAt || 0);
+        let tapThreshold = this._shiftTapMoved ? 450 : 650;
+        let shouldToggle = Boolean(
+          this.isActive
+          && !this.isPausedByModal
+          && this._shiftTapPending
+          && !this._shiftTapUsedAsChord
+          && elapsed <= tapThreshold
+          && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)
+        );
+        this._shiftTapPending = false;
+        this._shiftTapUsedAsChord = false;
+        this._shiftTapMoved = false;
+        this.keysPressed.delete("shift");
+        if (shouldToggle) {
+          this.toggleShiftLock?.();
+        }
+        return;
+      }
       (e.code === "Space" || e.key === " ") && this.keysPressed.delete("space"), this.keysPressed.delete(e.key.toLowerCase()), e.shiftKey || this.keysPressed.delete("shift");
     }), window.addEventListener("blur", () => {
       this.keysPressed.clear();
+      this._shiftTapPending = false;
+      this._shiftTapUsedAsChord = false;
+      this._shiftTapMoved = false;
     });
   }
   isBuildingEditWorkspace() {

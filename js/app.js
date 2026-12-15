@@ -1258,9 +1258,11 @@ class NetMapApp {
       this.map3DEngine?.toggleBuildingXrayMode?.();
     });
 
-    // Mode Teknisi (Roblox-like 3D character walker) & FPP toggles
+    // Mode Teknisi (Roblox-like 3D character walker), FPP & Roblox Shift Lock toggles
     const btnAvatar = document.getElementById('btn-3d-avatar');
     const btnFpp = document.getElementById('btn-3d-fpp');
+    const btnShiftLock = document.getElementById('btn-3d-shift-lock');
+    const pillShiftLock = document.getElementById('hud-3d-shiftlock-pill');
     btnAvatar?.addEventListener('click', () => {
       this.map3DEngine?.toggleAvatarMode();
     });
@@ -1271,6 +1273,13 @@ class NetMapApp {
       } else {
         this.map3DEngine.setAvatarPerspective('fpp');
       }
+    });
+    btnShiftLock?.addEventListener('click', () => {
+      this.map3DEngine?.toggleShiftLock?.();
+    });
+    pillShiftLock?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.map3DEngine?.toggleShiftLock?.();
     });
 
     // Minimize / Expand toggles for #hud-3d-controls and #hud-3d-hints (persisted in localStorage)

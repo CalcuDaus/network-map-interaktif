@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="css/main.css?v=20261123-buildiso-v36">
   <link rel="stylesheet" href="css/layout.css?v=20261209-sb-scroll">
   <link rel="stylesheet" href="css/components.css?v=20261207-topo-custom">
-  <link rel="stylesheet" href="css/map.css?v=20261209-mob-ux">
+  <link rel="stylesheet" href="css/map.css?v=20261215-shiftlock">
   <link rel="stylesheet" href="css/topology.css?v=20261209-sb-scroll">
 
   <!-- Vendor Libraries (Offline-First with CDN fallback) -->
@@ -802,6 +802,11 @@
               <i data-lucide="eye" style="width: 13px; height: 13px;"></i>
               <span>FPP</span>
             </button>
+            <button id="btn-3d-shift-lock" class="hud-3d-btn hud-3d-shiftlock-btn" type="button" aria-pressed="false"
+              title="Shift Lock Lari ala Roblox (Tap Shift) — Kunci lari cepat WASD/QE di Mode 3D &amp; kunci kamera bahu + lari di Mode Teknisi">
+              <i data-lucide="crosshair" style="width: 13px; height: 13px;"></i>
+              <span>Shift Lock</span>
+            </button>
           </div>
 
           <button id="btn-3d-xray" class="hud-3d-btn" type="button"
@@ -1032,6 +1037,12 @@
 
         <!-- Center Crosshair Reticle for Direct Mouse-Look Mode Teknisi -->
         <div id="hud-3d-crosshair" class="hud-3d-crosshair hidden" style="display: none;"></div>
+        <button type="button" id="hud-3d-shiftlock-pill" class="hud-3d-shiftlock-pill hidden" style="display: none;"
+          title="Shift Lock Lari Aktif — Tap Shift atau klik untuk matikan">
+          <i data-lucide="crosshair" style="width: 12px; height: 12px;"></i>
+          <span class="shiftlock-pill-text">SHIFT LOCK • LARI</span>
+          <span class="shiftlock-pill-key">Shift</span>
+        </button>
         <div id="hud-3d-houseflipper-tip" class="hud-3d-houseflipper-tip hidden" style="display: none;"></div>
 
         <!-- Mode Teknisi Roblox Avatar Radar & Control Bar (Bottom Center in 3D Mode) -->
@@ -1183,6 +1194,11 @@
                 <i data-lucide="arrow-down-to-line" style="width: 16px; height: 16px;"></i>
                 <span>Taruh</span>
               </button>
+              <button type="button" id="btn-mob-shift-lock" class="mob-action-btn is-shiftlock" aria-pressed="false"
+                title="Shift Lock Lari ala Roblox — Kunci kamera bahu &amp; lari otomatis">
+                <i data-lucide="crosshair" style="width: 17px; height: 17px;"></i>
+                <span>Shift</span>
+              </button>
               <button type="button" id="btn-mob-jump" class="mob-jump-btn" title="Lompat">
                 <i data-lucide="arrow-up" style="width: 24px; height: 24px;"></i>
                 <span>LOMPAT</span>
@@ -1229,6 +1245,8 @@
           <span><strong>Multi-Pilih:</strong> Ctrl+Klik / Ctrl+Drag Box</span>
           <span>•</span>
           <span><strong>WASD / QE:</strong> Jalan</span>
+          <span>•</span>
+          <span><strong>Tap Shift:</strong> Shift Lock Lari</span>
           <button id="btn-3d-toggle-hints" class="hud-3d-hint-toggle-btn" type="button"
             title="Minimize Panduan Kontrol 3D" aria-expanded="true">
             <i data-lucide="chevron-down" style="width: 13px; height: 13px;"></i>
@@ -1424,7 +1442,7 @@
   <div id="mobile-dropdown-backdrop" class="mobile-dropdown-backdrop" aria-hidden="true"></div>
 
   <!-- Application Bootstrap (Bundled for file:// and http:// compatibility) -->
-  <script src="js/bundle.js?v=20261212-hg8347r"></script>
+  <script src="js/bundle.js?v=20261215-shiftlock"></script>
 </body>
 
 </html>

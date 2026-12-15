@@ -184,6 +184,7 @@ export class OnboardingModal {
       body.innerHTML = `
         <div class="onb-shortcut-list">
           <div class="onb-sc-item"><span class="onb-key">Joystick Kiri</span><span>Jalan karakter teknisi di 3D (geser penuh ke tepi untuk lari otomatis)</span></div>
+          <div class="onb-sc-item"><span class="onb-key">Tombol Shift</span><span>Shift Lock ala Roblox: kunci kamera bahu kanan &amp; lari otomatis tanpa perlu menahan penuh</span></div>
           <div class="onb-sc-item"><span class="onb-key">Geser Layar Kanan</span><span>Putar arah kamera 360 derajat di Mode Teknisi / FPP</span></div>
           <div class="onb-sc-item"><span class="onb-key">Klem / Undo / Colok</span><span>Tombol tarik kabel 3D: pasang klem ke tembok, lepas klem terakhir, atau colok ke port tujuan</span></div>
           <div class="onb-sc-item"><span class="onb-key">WinBox Quick Config</span><span>Isi IP, VLAN, DHCP &amp; NAT lewat formulir sentuh tanpa mengetik CLI panjang</span></div>
@@ -198,7 +199,8 @@ export class OnboardingModal {
           <div class="onb-sc-item"><span class="onb-key">M / R / [ ]</span><span>Geser objek (Move), Putar (Rotate), dan step putar 15 derajat</span></div>
           <div class="onb-sc-item"><span class="onb-key">X</span><span>Toggle 1-Klik Mode X-Ray Gedung (tembus pandang audit jalur backbone)</span></div>
           <div class="onb-sc-item"><span class="onb-key">G / V</span><span>Aktifkan Mode Teknisi 3D (TPP) dan ganti kamera Orang Pertama (FPP)</span></div>
-          <div class="onb-sc-item"><span class="onb-key">W A S D + Spasi</span><span>Berjalan &amp; melompat dalam Mode Teknisi 3D</span></div>
+          <div class="onb-sc-item"><span class="onb-key">W A S D + Spasi</span><span>Berjalan &amp; melompat dalam Mode Teknisi 3D (atau WASD/QE di Mode 3D)</span></div>
+          <div class="onb-sc-item"><span class="onb-key">Tap Shift</span><span>Shift Lock Lari ala Roblox: kunci lari cepat di Mode 3D &amp; kunci kamera bahu kanan + lari di Mode Teknisi</span></div>
           <div class="onb-sc-item"><span class="onb-key">E / C / F</span><span>Buka pintu atau angkat perangkat (E), Tarik gulungan kabel &amp; klem (C), Inspeksi Port (F)</span></div>
           <div class="onb-sc-item"><span class="onb-key">PgUp / PgDn</span><span>Atur ketinggian elevasi Z perangkat atau klem kabel secara live</span></div>
           <div class="onb-sc-item"><span class="onb-key">Ctrl+K / ?</span><span>Pencarian cepat (Gedung, Catatan ODP, IP, VLAN) &amp; Panduan Shortcut</span></div>

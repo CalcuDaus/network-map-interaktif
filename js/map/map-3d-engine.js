@@ -258,6 +258,15 @@ export class Map3DEngine {
     // Mode Teknisi (Roblox-style engineer character + TPP/FPP perspective + Remote Multiplayer Peers) state
     this.avatarMode = false;
     this.avatarPerspective = 'tpp'; // 'tpp' | 'fpp'
+    // Roblox-style Shift Lock (Mode 3D sprint-lock + Mode Teknisi over-the-shoulder camera lock & auto-sprint)
+    this.shiftLockEnabled = false;
+    this._shiftLockShoulderBlend = 0;
+    this._shiftLockBaseFov = 48;
+    this._walk3dIsRunning = false;
+    this._shiftTapPending = false;
+    this._shiftTapDownAt = 0;
+    this._shiftTapUsedAsChord = false;
+    this._shiftTapMoved = false;
     this.avatarGroup = null;
     this.fppViewmodelGroup = null;
     this.remoteAvatarsGroup = new THREE.Group();
@@ -491,6 +500,7 @@ export class Map3DEngine {
 
     dom.addEventListener('pointerdown', (e) => {
       if (!this.isActive) return;
+      if (this._shiftTapPending) this._shiftTapUsedAsChord = true;
       this.markSceneDirty?.(24);
       this.cameraAnim = null; // User manual input cancels glide
       this.pointerDownScreen = { x: e.clientX, y: e.clientY };
@@ -710,6 +720,7 @@ export class Map3DEngine {
     });
 
     dom.addEventListener('wheel', (e) => {
+      if (this._shiftTapPending && e.shiftKey) this._shiftTapUsedAsChord = true;
       this.markSceneDirty?.(18);
       if (!this.isActive || !this.avatarMode || this.simulatorFocusedDeviceId) return;
       e.preventDefault();
@@ -764,6 +775,10 @@ export class Map3DEngine {
     this.init();
     this.isActive = true;
     this.keysPressed.clear();
+    this._shiftTapPending = false;
+    this._shiftTapUsedAsChord = false;
+    this._shiftTapMoved = false;
+    this._walk3dIsRunning = false;
     this.container.style.display = 'block';
     const w = this.container.clientWidth || 800;
     const h = this.container.clientHeight || 600;
@@ -776,6 +791,7 @@ export class Map3DEngine {
       this.rebuildGround();
     }
     this.apply3dViewFilters();
+    this.syncShiftLockUI();
     this.syncRemoteAvatars(authManager.getRemotePeers());
     this.publishLocalPresence(true);
     this.lastFrameTime = performance.now();
@@ -785,6 +801,16 @@ export class Map3DEngine {
   deactivate() {
     this.isActive = false;
     this.keysPressed.clear();
+    this.shiftLockEnabled = false;
+    this._shiftLockShoulderBlend = 0;
+    this._walk3dIsRunning = false;
+    this._shiftTapPending = false;
+    this._shiftTapUsedAsChord = false;
+    this._shiftTapMoved = false;
+    if (this.camera && this.camera.fov !== this._shiftLockBaseFov) {
+      this.camera.fov = this._shiftLockBaseFov;
+      this.camera.updateProjectionMatrix();
+    }
     this.cameraAnim = null;
     this.isLookDragging = false;
     this.simulatorFocusedDeviceId = null;
@@ -808,6 +834,7 @@ export class Map3DEngine {
     this.releaseAvatarPointerLock();
     this.syncAvatarCrosshair();
     this.syncAvatarControlsUI();
+    this.syncShiftLockUI();
     this.syncMobileRobloxControlsVisibility?.();
     this.renderRoad3dHudBar?.();
     this.configureControlsForAvatarMode(false);
@@ -861,6 +888,9 @@ export class Map3DEngine {
         this.updateWalkMovement(dt);
         if (this.keysPressed?.size > 0) avatarMoved = true;
         this.publishLocalPresence(false);
+      }
+      if (this.updateShiftLockCameraEffects(dt)) {
+        avatarMoved = true;
       }
       if (this.remoteAvatarMap.size > 0) {
         this.updateRemoteAvatars(dt);
@@ -6311,6 +6341,7 @@ export class Map3DEngine {
   }
 
   updateWalkMovement(dt) {
+    this._walk3dIsRunning = false;
     if (!this.keysPressed.size || !this.camera || !this.controls) return;
 
     let forward = 0;
@@ -6330,7 +6361,9 @@ export class Map3DEngine {
 
     // Adaptive walk speed: slow & precise inside a control room, faster on wide campus
     const camDist = this.camera.position.distanceTo(this.controls.target);
-    const boost = this.keysPressed.has('shift') ? 2.6 : 1.0;
+    const isRunning = Boolean(this.shiftLockEnabled) || this.keysPressed.has('shift');
+    this._walk3dIsRunning = isRunning;
+    const boost = isRunning ? 2.6 : 1.0;
     const speed = Math.max(3.5, Math.min(90, camDist * 0.75)) * boost * dt;
 
     const viewDir = new THREE.Vector3();
@@ -6383,7 +6416,157 @@ export class Map3DEngine {
     if (!ch) return;
     const visible = Boolean(this.isActive && this.avatarMode && !this.simulatorFocusedDeviceId);
     ch.classList.toggle('hidden', !visible);
+    ch.classList.toggle('is-shift-lock', Boolean(visible && this.shiftLockEnabled));
     ch.style.display = visible ? 'block' : 'none';
+    this.syncShiftLockUI();
+  }
+
+  setShiftLock(enabled, { silent = false } = {}) {
+    const next = Boolean(enabled);
+    const changed = this.shiftLockEnabled !== next;
+    this.shiftLockEnabled = next;
+    this._shiftTapPending = false;
+    this._shiftTapUsedAsChord = false;
+    this._shiftTapMoved = false;
+
+    if (this.avatarMode && !this.simulatorFocusedDeviceId) {
+      if (next) {
+        this.avatarState.yaw = Number(this.avatarState.camYaw) || 0;
+        if (this.avatarGroup) {
+          this.avatarGroup.rotation.y = this.avatarState.yaw;
+        }
+        if (this.carriedObjects?.length > 0) {
+          this.updateCarriedObjectsTransform?.();
+        }
+        this.tryLockAvatarPointer();
+      } else if (this.avatarPerspective !== 'fpp') {
+        this.releaseAvatarPointerLock();
+      }
+      this.syncAvatarCameraFromAngles();
+    }
+
+    this.syncAvatarCrosshair();
+    this.syncShiftLockUI();
+    this.markSceneDirty?.(30);
+
+    if (!silent && changed && this.isActive) {
+      if (this.avatarMode) {
+        this.showStatusHint(
+          next
+            ? 'Shift Lock ON (Roblox): Lari otomatis aktif & kamera terkunci di bahu kanan — Tap Shift untuk matikan.'
+            : 'Shift Lock OFF: Kembali ke kamera bebas & jalan normal — Tap Shift untuk aktifkan.'
+        );
+      } else {
+        this.showStatusHint(
+          next
+            ? 'Shift Lock Lari ON (Mode 3D): Navigasi WASD / QE otomatis lari cepat 2.6x — Tap Shift untuk matikan.'
+            : 'Shift Lock Lari OFF (Mode 3D): Kecepatan jalan kembali normal — Tap Shift untuk aktifkan.'
+        );
+      }
+    }
+    eventBus.emit('map3d:shiftlock-toggled', { active: next, avatarMode: Boolean(this.avatarMode) });
+    return next;
+  }
+
+  toggleShiftLock(options = {}) {
+    return this.setShiftLock(!this.shiftLockEnabled, options);
+  }
+
+  syncShiftLockUI() {
+    if (typeof document === 'undefined') return;
+    const active = Boolean(this.isActive && this.shiftLockEnabled);
+
+    const topBtn = document.getElementById('btn-3d-shift-lock');
+    if (topBtn) {
+      topBtn.classList.toggle('active', active);
+      topBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+
+    const avatarBtn = document.getElementById('btn-avatar-shift-lock');
+    if (avatarBtn) {
+      avatarBtn.classList.toggle('active', active);
+      avatarBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      const lbl = avatarBtn.querySelector('.avatar-shiftlock-label');
+      if (lbl) lbl.textContent = active ? 'Shift Lock: ON' : 'Shift Lock';
+    }
+
+    const avatarBadge = document.getElementById('avatar-shiftlock-badge');
+    if (avatarBadge) {
+      avatarBadge.classList.toggle('hidden', !active);
+    }
+
+    const mobBtn = document.getElementById('btn-mob-shift-lock');
+    if (mobBtn) {
+      mobBtn.classList.toggle('active', active);
+      mobBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+
+    const pill = document.getElementById('hud-3d-shiftlock-pill');
+    if (pill) {
+      const showPill = Boolean(active && !this.simulatorFocusedDeviceId);
+      pill.classList.toggle('hidden', !showPill);
+      pill.style.display = showPill ? 'inline-flex' : 'none';
+      const modeText = pill.querySelector('.shiftlock-pill-text');
+      if (modeText) {
+        modeText.textContent = this.avatarMode
+          ? 'SHIFT LOCK • LARI (ROBLOX)'
+          : 'SHIFT LOCK • LARI 3D (2.6x)';
+      }
+    }
+
+    const joyBase = document.getElementById('mob-joystick-base');
+    if (joyBase) {
+      const mobSprintVisual = Boolean(this.mobileJoystickState?.sprint)
+        || Boolean(this.mobileJoystickState?.active && active);
+      joyBase.classList.toggle('is-sprinting', mobSprintVisual);
+    }
+  }
+
+  updateShiftLockCameraEffects(dt = 0.016) {
+    let changed = false;
+
+    // 1) Smooth Roblox over-the-shoulder right offset blend in Mode Teknisi TPP
+    const targetShoulder = (this.avatarMode && this.avatarPerspective === 'tpp' && this.shiftLockEnabled && !this.simulatorFocusedDeviceId)
+      ? 1
+      : 0;
+    const prevBlend = Number(this._shiftLockShoulderBlend) || 0;
+    const blendDiff = targetShoulder - prevBlend;
+    if (Math.abs(blendDiff) > 0.002) {
+      this._shiftLockShoulderBlend = prevBlend + blendDiff * Math.min(1, dt * 14);
+      changed = true;
+      if (this.avatarMode && !this.simulatorFocusedDeviceId && !this.cameraAnim) {
+        this.syncAvatarCameraFromAngles();
+      }
+    } else if (prevBlend !== targetShoulder) {
+      this._shiftLockShoulderBlend = targetShoulder;
+      changed = true;
+      if (this.avatarMode && !this.simulatorFocusedDeviceId && !this.cameraAnim) {
+        this.syncAvatarCameraFromAngles();
+      }
+    }
+
+    // 2) Subtle dynamic Roblox sprint FOV kick (48° -> 53°) while actively running in Mode 3D or Mode Teknisi
+    if (this.camera) {
+      const baseFov = Number(this._shiftLockBaseFov) || 48;
+      const isActivelySprinting = !this.simulatorFocusedDeviceId && (
+        this.avatarMode
+          ? Boolean(this.avatarState?.isMoving && this.avatarState?.isRunning)
+          : Boolean(this._walk3dIsRunning)
+      );
+      const targetFov = isActivelySprinting ? (baseFov + 5) : baseFov;
+      const fovDiff = targetFov - this.camera.fov;
+      if (Math.abs(fovDiff) > 0.03) {
+        this.camera.fov += fovDiff * Math.min(1, dt * 10);
+        this.camera.updateProjectionMatrix();
+        changed = true;
+      } else if (this.camera.fov !== targetFov) {
+        this.camera.fov = targetFov;
+        this.camera.updateProjectionMatrix();
+        changed = true;
+      }
+    }
+
+    return changed;
   }
 
   configureControlsForAvatarMode(active) {
@@ -6407,6 +6590,7 @@ export class Map3DEngine {
     if (typeof document === 'undefined') return;
     document.getElementById('btn-3d-avatar')?.classList.toggle('active', Boolean(this.avatarMode));
     document.getElementById('btn-3d-fpp')?.classList.toggle('active', Boolean(this.avatarMode && this.avatarPerspective === 'fpp'));
+    this.syncShiftLockUI();
   }
 
   syncAvatarMeshVisibilityForPerspective() {
@@ -6722,6 +6906,17 @@ export class Map3DEngine {
       Math.max(0.35, target.y + vert),
       target.z - Math.cos(camYaw) * horiz
     );
+    const shoulderBlend = clamp(Number(this._shiftLockShoulderBlend) || 0, 0, 1);
+    if (shoulderBlend > 0.001) {
+      // Classic Roblox Shift Lock right-shoulder camera offset: right = forward x up = (-cos(camYaw), 0, sin(camYaw))
+      const shoulderOffset = 0.65 * scale * shoulderBlend;
+      const rightX = -Math.cos(camYaw) * shoulderOffset;
+      const rightZ = Math.sin(camYaw) * shoulderOffset;
+      target.x += rightX;
+      target.z += rightZ;
+      endPos.x += rightX;
+      endPos.z += rightZ;
+    }
     return { endPos, target };
   }
 
@@ -6818,8 +7013,11 @@ export class Map3DEngine {
     const maxPitch = this.avatarPerspective === 'fpp' ? 1.35 : 1.18;
     this.avatarState.camYaw = (Number(this.avatarState.camYaw) || 0) - dx * sensitivity;
     this.avatarState.camPitch = clamp((Number(this.avatarState.camPitch) ?? 0.32) + dy * sensitivity, minPitch, maxPitch);
-    if (this.avatarPerspective === 'fpp') {
+    if (this.avatarPerspective === 'fpp' || this.shiftLockEnabled) {
       this.avatarState.yaw = this.avatarState.camYaw;
+      if (this.avatarGroup) {
+        this.avatarGroup.rotation.y = this.avatarState.yaw;
+      }
       if (this.carriedObjects?.length > 0) {
         this.updateCarriedObjectsTransform?.();
       }
@@ -6987,8 +7185,8 @@ export class Map3DEngine {
     this.publishLocalPresence?.(true);
     this.showStatusHint(
       this.avatarPerspective === 'fpp'
-        ? 'Mode FPP aktif: Gerakkan mouse lihat dari mata teknisi, WASD jalan, Spasi lompat, V ke TPP, F inspeksi.'
-        : 'Mode Teknisi aktif: Gerakkan mouse lihat sekeliling, WASD jalan, Shift lari, Spasi lompat, V ke FPP, F inspeksi.'
+        ? 'Mode FPP aktif: Gerakkan mouse lihat dari mata teknisi, WASD jalan, Tap Shift = Shift Lock Lari, Spasi lompat, V ke TPP.'
+        : 'Mode Teknisi aktif: Gerakkan mouse lihat sekeliling, WASD jalan, Tap Shift = Shift Lock Lari (Roblox), Spasi lompat, V ke FPP.'
     );
     eventBus.emit('map3d:avatar-toggled', { active: true, perspective: this.avatarPerspective });
     return true;
@@ -8328,6 +8526,12 @@ export class Map3DEngine {
       if (perspSpan) perspSpan.textContent = this.avatarPerspective === 'fpp' ? 'FPP' : 'TPP';
       perspBtn?.classList?.toggle('active', this.avatarPerspective === 'fpp');
 
+      const mobShiftBtn = document.getElementById('btn-mob-shift-lock');
+      if (mobShiftBtn) {
+        mobShiftBtn.classList.toggle('active', Boolean(this.shiftLockEnabled));
+        mobShiftBtn.setAttribute('aria-pressed', this.shiftLockEnabled ? 'true' : 'false');
+      }
+
       const cableCluster = document.getElementById('mob-cable-pull-cluster');
       if (cableCluster) {
         const pulling = Boolean(this.activeCablePull);
@@ -8361,7 +8565,7 @@ export class Map3DEngine {
         const xRatio = cx / maxR;
         const yRatio = cy / maxR;
         const mag = Math.hypot(xRatio, yRatio);
-        const sprint = mag >= 0.78;
+        const sprint = mag >= 0.78 || Boolean(this.shiftLockEnabled && mag > 0.12);
         this.mobileJoystickState.xRatio = xRatio;
         this.mobileJoystickState.yRatio = yRatio;
         this.mobileJoystickState.sprint = sprint;
@@ -8427,6 +8631,10 @@ export class Map3DEngine {
       this.toggleAvatarPerspective();
       this.syncMobileRobloxControlsVisibility();
     });
+    bindTap('btn-mob-shift-lock', () => {
+      this.toggleShiftLock();
+      this.syncMobileRobloxControlsVisibility();
+    });
     bindTap('btn-mob-door', () => {
       const btn = document.getElementById('btn-mob-door');
       const doorKey = btn?.dataset?.doorKey || this.findTargetInteractiveDoorForAvatar?.()?.doorKey || null;
@@ -8480,7 +8688,7 @@ export class Map3DEngine {
       if (mag > 0.12) {
         joyRight = jr;
         joyForward = -jy;
-        joySprint = Boolean(this.mobileJoystickState.sprint);
+        joySprint = Boolean(this.mobileJoystickState.sprint) || Boolean(this.shiftLockEnabled);
         joyStrength = joySprint ? 1 : Math.min(1, Math.max(0.35, mag));
       }
     }
@@ -8489,7 +8697,7 @@ export class Map3DEngine {
 
     const jumpPressed = this.keysPressed.has('space') || Boolean(this.mobileJumpHeld);
     const hasMoveInput = Math.abs(forward) > 0.05 || Math.abs(right) > 0.05;
-    const isRunning = this.keysPressed.has('shift') || joySprint;
+    const isRunning = Boolean(this.shiftLockEnabled) || this.keysPressed.has('shift') || joySprint;
 
     // Walking or jumping out of Simulator Port Focus immediately resumes third-person tracking
     if ((hasMoveInput || jumpPressed) && this.simulatorFocusedDeviceId) {
@@ -8558,10 +8766,13 @@ export class Map3DEngine {
         candX = Math.max(-maxX, Math.min(maxX, prevX + moveDir.x * speed * dt));
         candZ = Math.max(-maxZ, Math.min(maxZ, prevZ + moveDir.z * speed * dt));
 
-        // Smoothly turn character toward travel direction
-        const targetYaw = Math.atan2(moveDir.x, moveDir.z);
+        // Smoothly turn character toward travel direction (or lock to camera forward in Roblox Shift Lock / FPP)
+        const targetYaw = (this.shiftLockEnabled || this.avatarPerspective === 'fpp')
+          ? (Number(this.avatarState.camYaw) || 0)
+          : Math.atan2(moveDir.x, moveDir.z);
         const angleDiff = Math.atan2(Math.sin(targetYaw - this.avatarState.yaw), Math.cos(targetYaw - this.avatarState.yaw));
-        this.avatarState.yaw += angleDiff * Math.min(1, dt * 14);
+        const turnRate = this.shiftLockEnabled ? 24 : 14;
+        this.avatarState.yaw += angleDiff * Math.min(1, dt * turnRate);
         this.avatarState.walkPhase += dt * (isRunning ? 14.5 : 9.5);
       }
       this.avatarState.isMoving = true;
@@ -8594,10 +8805,14 @@ export class Map3DEngine {
     this.avatarState.vx = dx / safeDt;
     this.avatarState.vz = dz / safeDt;
 
-    if (this.avatarGroup && (dx !== 0 || dy !== 0 || dz !== 0 || hasMoveInput || prevMoving || this.avatarPerspective === 'fpp')) {
+    if (this.avatarGroup && (dx !== 0 || dy !== 0 || dz !== 0 || hasMoveInput || prevMoving || this.avatarPerspective === 'fpp' || this.shiftLockEnabled)) {
       this.avatarGroup.position.set(this.avatarState.x, this.avatarState.y, this.avatarState.z);
-      if (this.avatarPerspective === 'fpp') {
-        this.avatarState.yaw = Number(this.avatarState.camYaw) || 0;
+      if (this.avatarPerspective === 'fpp' || this.shiftLockEnabled) {
+        const camYawVal = Number(this.avatarState.camYaw) || 0;
+        const yawDelta = Math.atan2(Math.sin(camYawVal - this.avatarState.yaw), Math.cos(camYawVal - this.avatarState.yaw));
+        this.avatarState.yaw = this.avatarPerspective === 'fpp'
+          ? camYawVal
+          : (Math.abs(yawDelta) < 0.002 ? camYawVal : this.avatarState.yaw + yawDelta * Math.min(1, dt * 24));
       }
       this.avatarGroup.rotation.y = this.avatarState.yaw;
       this.avatarState.isCarrying = Array.isArray(this.carriedObjects) && this.carriedObjects.length > 0;
@@ -9670,12 +9885,14 @@ export class Map3DEngine {
     const curLabelMode = this.avatarLabelMode || 'proximity';
     const buildCfg = this.getBuildPlacementConfig();
     const isBuildOpen = Boolean(buildCfg.buildModeEnabled && !isDeckOpen && !isSettingsOpen);
+    const isShiftLockOn = Boolean(this.shiftLockEnabled);
 
     hudEl.innerHTML = `
       <div class="avatar-bar-status">
         <span class="avatar-bar-title">
           <span class="avatar-bar-dot"></span>
           <span>${isFpp ? 'Mode Teknisi (FPP)' : 'Mode Teknisi (TPP)'}</span>
+          <span id="avatar-shiftlock-badge" class="sim-inspector-badge avatar-shiftlock-badge ${isShiftLockOn ? '' : 'hidden'}">SHIFT LOCK • LARI</span>
           <span id="avatar-online-peers-slot" class="sim-inspector-badge">Rekan: 0 online</span>
           <span id="avatar-compact-nearest" class="avatar-compact-nearest">Siap</span>
         </span>
@@ -9797,6 +10014,7 @@ export class Map3DEngine {
           <button type="button" class="avatar-persp-btn ${!isFpp ? 'active' : ''}" data-avatar-persp="tpp">TPP</button>
           <button type="button" class="avatar-persp-btn ${isFpp ? 'active' : ''}" data-avatar-persp="fpp">FPP (V)</button>
         </div>
+        <button type="button" id="btn-avatar-shift-lock" class="sim-action-btn is-shiftlock ${isShiftLockOn ? 'active' : ''}" aria-pressed="${isShiftLockOn ? 'true' : 'false'}" title="Shift Lock Lari ala Roblox (Tap Shift) — Kunci kamera bahu kanan &amp; lari otomatis">${uiIcon('crosshair', 11)} <span class="avatar-shiftlock-label">${isShiftLockOn ? 'Shift Lock: ON' : 'Shift Lock'}</span></button>
         <div class="avatar-scale-control avatar-sens-control" title="Sensitivitas mouse Mode Teknisi (${AVATAR_MOUSE_SENS_MIN}x - ${AVATAR_MOUSE_SENS_MAX}x • Pintasan: , / .)">
           <span class="avatar-scale-label">Mouse</span>
           <button type="button" id="btn-avatar-sens-down" class="avatar-scale-step-btn" title="Pelankan mouse (,)" ${curSens <= AVATAR_MOUSE_SENS_MIN + 1e-4 ? 'disabled' : ''}>-</button>
@@ -9844,6 +10062,11 @@ export class Map3DEngine {
         const mode = btn.getAttribute('data-avatar-persp');
         if (mode) this.setAvatarPerspective(mode);
       });
+    });
+
+    hudEl.querySelector('#btn-avatar-shift-lock')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.toggleShiftLock();
     });
 
     const scaleRange = hudEl.querySelector('#range-avatar-scale');
